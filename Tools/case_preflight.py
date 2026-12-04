@@ -109,6 +109,59 @@ def checked_numbers(var, selection=None):
     return np.asarray(data)
 
 
+def check_shared_plant_parameters(ds, model):
+    """Validate shared scalars/vectors, storage order and explicit model constraints."""
+    reader = source_text(Path(model) / 'f90src/Modelpars/PlantBGCPars.F90')
+    def numeric_values(var):
+        if np.dtype(var.dtype).kind not in 'if':
+            raise ValueError(f'{var.name}: expected signed numeric shared values')
+        for attr in ('_FillValue', 'missing_value'):
+            if attr in var.ncattrs():
+                data = np.asarray(var.getncattr(attr))
+                if data.size != 1 or data.dtype.kind not in 'if':
+                    raise ValueError(f'{var.name}: {attr} must be a numeric scalar')
+        return checked_numbers(var)
+
+    fields = re.findall(r"call\s+ReadSharedPlantParScalar\([^,]+,\s*['\"]([^'\"]+)['\"]\s*,\s*(\w+)", reader, re.I)
+    for name, target in fields:
+        if name not in ds.variables:
+            continue  # The Fortran reader restores the legacy default.
+        var = ds[name]
+        if var.dimensions or np.dtype(var.dtype).kind not in 'if':
+            raise ValueError(f'{name}: expected a shared numeric scalar without PFT dimensions')
+        value = float(numeric_values(var))
+        integer = re.search(r'^\s*integer(?:\s*,[^:]*)?\s*::\s*' + re.escape(target) + r'\b', reader, re.I | re.M)
+        if integer and (not value.is_integer() or not np.iinfo(np.int32).min <= value <= np.iinfo(np.int32).max):
+            raise ValueError(f'{name}: expected an integral value in the supported integer range')
+        if name in ('GrothStageNorm4VegetaPheno', 'GrothStageNorm4ReprodPheno') and value <= 0:
+            raise ValueError(f'{name}: phenology duration normalization must be positive')
+        if name == 'FSTK' and 1 - (1 - value) ** 2 == 0:
+            raise ValueError('FSTK: zero denominator for derived FRTX')
+    vectors = re.findall(r"call\s+ReadSharedPlantParVector\([^,]+,\s*['\"]([^'\"]+)['\"]\s*,\s*(\w+)\s*,\s*(-?\d+)", reader, re.I)
+    for name, target, first in vectors:
+        if name not in ds.variables:
+            continue
+        declaration = re.search(r'^\s*(real\(r8\)|integer)(?:\s*,[^:]*)?\s*::\s*' + re.escape(target) + r'\(([-\d:]+)\)', reader, re.I | re.M)
+        if not declaration:
+            raise ValueError(f'{name}: cannot establish the model vector extent')
+        bounds = [int(x) for x in declaration[2].split(':')]
+        lower, upper = bounds if len(bounds) == 2 else (1, bounds[0])
+        if lower != int(first):
+            raise ValueError(f'{name}: reader lower index differs from the model declaration')
+        var = ds[name]
+        if var.dimensions != ('shared_' + name,) or var.shape != (upper-lower+1,):
+            raise ValueError(f'{name}: expected length {upper-lower+1} on dedicated shared_{name} dimension')
+        values = numeric_values(var)
+        if 'fortran_lower_bound' in var.ncattrs():
+            attr = np.asarray(var.fortran_lower_bound)
+            if attr.size != 1 or attr.dtype.kind not in 'if' or not np.isfinite(attr).all() or float(attr.reshape(-1)[0]) != lower:
+                raise ValueError(f'{name}: inconsistent fortran_lower_bound metadata')
+        if declaration[1].lower() == 'integer':
+            limits = np.iinfo(np.int32)
+            if np.any(values != np.trunc(values)) or np.any(values < limits.min) or np.any(values > limits.max):
+                raise ValueError(f'{name}: expected integral values in the supported integer range')
+
+
 def strings(var):
     var.set_auto_mask(False)
     return np.asarray(nc.chartostring(var[:])).astype(str)
@@ -387,6 +440,7 @@ def validate(namelist, *, run_cwd=None, text=None, site_id=None, model_root=None
     def pft_check():
         nonlocal pft_names
         with nc.Dataset(selected['pft_file_in']) as ds:
+            check_shared_plant_parameters(ds, model)
             schema = required_reads(model / 'f90src/IOutils/PlantInfoMod.F90', 'pft_nfid', ['IROOTJK', 'CANHT'], procedure='ReadPlantTraitTable')
             require(ds, schema)
             for key, dim in [('pfts', 'npfts'), ('pfts_long', 'npft'), ('pfts_short', 'npft'),

@@ -16,6 +16,65 @@ from Tools.test_driving_data_conflicts import write_grid
 
 
 class PreflightTests(unittest.TestCase):
+    def test_phenology_normalizations_keep_parameter_specific_positive_bounds(self):
+        names = ['GrothStageNorm4VegetaPheno', 'GrothStageNorm4ReprodPheno']
+        with nc.Dataset(self.root/'pft.nc', 'a') as ds:
+            for name, value in zip(names, [1.5, 0.667]):
+                ds.createVariable(name, 'f8', ())[:] = value
+        self.assertFalse(any(f['category']=='pft_parameters' for f in self.errors()))
+        for name in names:
+            for value in [0., -1., float('nan'), float('inf')]:
+                with self.subTest(parameter=name, value=value):
+                    self.edit('pft.nc', name, (), value)
+                    self.assertTrue(any(f['category']=='pft_parameters' for f in self.errors()))
+            self.edit('pft.nc', name, (), 2.)
+
+    def test_shared_plant_parameter_arrays_and_fill_block(self):
+        with nc.Dataset(self.root/'pft.nc', 'a') as ds:
+            ds.createVariable('GrothStageNorm4VegetaPheno', 'f8', ('npfts',))[:] = 1.5
+        self.assertTrue(any('shared numeric scalar' in f['message'] for f in self.errors()))
+        with nc.Dataset(self.root/'shared-fill.nc', 'w') as ds:
+            ds.createVariable('GrothStageNorm4VegetaPheno', 'f8', (), fill_value=1.5)[:] = 1.5
+        with nc.Dataset(self.root/'shared-fill.nc') as ds:
+            with self.assertRaises(ValueError):
+                pre.check_shared_plant_parameters(ds, self.model)
+
+    def test_shared_signed_zero_and_integer_parameters(self):
+        with nc.Dataset(self.root/'pft.nc', 'a') as ds:
+            ds.createVariable('SLA2', 'f8', ())[:] = -0.5
+            ds.createVariable('RTDPX', 'f8', ())[:] = 0.
+            ds.createVariable('Days2CallFalseBreak', 'i4', ())[:] = 7
+        self.assertFalse(any(f['category']=='pft_parameters' for f in self.errors()))
+        with nc.Dataset(self.root/'fractional.nc', 'w') as ds:
+            ds.createVariable('Days2CallFalseBreak', 'f8', ())[:] = 3.5
+        with nc.Dataset(self.root/'fractional.nc') as ds, self.assertRaises(ValueError):
+            pre.check_shared_plant_parameters(ds, self.model)
+        with nc.Dataset(self.root/'overflow.nc', 'w') as ds:
+            ds.createVariable('Days2CallFalseBreak', 'f8', ())[:] = 2.**40
+        with nc.Dataset(self.root/'overflow.nc') as ds, self.assertRaises(ValueError):
+            pre.check_shared_plant_parameters(ds, self.model)
+
+    def test_shared_vectors_require_exact_axes_lengths_and_index_order(self):
+        def write(name, length=4, axis='shared_RCCZ', lower=0, values=None):
+            path = self.root/(name+'.nc')
+            with nc.Dataset(path, 'w') as ds:
+                ds.createDimension(axis,length)
+                var=ds.createVariable('RCCZ','f8',(axis,))
+                var[:]=np.arange(length) if values is None else values
+                var.fortran_lower_bound=lower
+            return path
+        with nc.Dataset(write('good',values=[-.1,0.,.2,.3])) as ds:
+            pre.check_shared_plant_parameters(ds,self.model)
+        for path in [write('wrong_axis',axis='npfts'),write('short',length=2),
+                     write('wrong_lower',lower=1),write('fractional_lower',lower=.5),
+                     write('nan',values=[0.,np.nan,2.,3.])]:
+            with self.subTest(path=path), nc.Dataset(path) as ds, self.assertRaises(ValueError):
+                pre.check_shared_plant_parameters(ds,self.model)
+        with nc.Dataset(self.root/'pft.nc','a') as ds:
+            ds.createDimension('shared_RCCZ',4)
+            ds.createVariable('RCCZ','f8',('shared_RCCZ',))[:]=[.1,.2,.3,.4]
+        self.assertFalse(any(f['category']=='pft_parameters' for f in self.errors()))
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
