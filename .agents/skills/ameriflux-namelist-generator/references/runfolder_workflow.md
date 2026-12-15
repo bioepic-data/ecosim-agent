@@ -46,13 +46,20 @@ stage status from `result/<SITE_ID>/PROGRESS.md` when finishing or when asked.
    versus model assumptions, and the inclusion/omission decision in management
    provenance and the HTML guide. Then use `ecosim-vegetation-code` to validate
    PFT codes from site vegetation and Koppen code.
-6. Use `ecosim-natural-plant-mgmt` to create editable PFT-management Excel, JSON, and NetCDF files.
+6. Apply the [density evidence rules](../../ecosim-natural-plant-mgmt/SKILL.md#density-evidence-rules)
+   to every active PFT, including imported management and changes to the
+   species mixture. Derive missing populations from published evidence.
+   Use `ecosim-natural-plant-mgmt` to prepare the management provenance,
+   editable Excel, JSON and NetCDF files.
 7. Use `ecosim-soil-mgmt` to create editable soil-management Excel, JSON, and NetCDF files when fertilizer, tillage, irrigation, or other soil management is active.
 8. Use `ameriflux-namelist-generator` (`scripts/create_site_run_folder.py`) to assemble `result/<SITE_ID>/input/` and `result/<SITE_ID>/run_dir/` and write the namelist.
-9. Immediately run the 2-year smoke run and plant-trait evaluation (`scripts/create_site_smoke_run.py`; see Smoke Run and Plant-Trait Evaluation) before any full simulation.
-10. Create or refresh the site HTML guide using the Site Explanation HTML step
-    below. If simulation is blocked, still create the guide and record the
-    blocker and checks actually performed.
+9. Immediately after assembly, create or refresh the [HTML case report](#site-explanation-html)
+   including the [plant density table](#document-plant-density). Deliver this
+   report even for setup alone or if checks are blocked. Mark pending checks.
+10. Run the 2-year smoke run and plant-trait evaluation
+    (`scripts/create_site_smoke_run.py`, see Smoke Run and Plant-Trait Evaluation)
+    before any full simulation. Update the report with results or reasons for
+    skipped or blocked checks.
 
 ## Expected Artifacts
 
@@ -319,6 +326,27 @@ label guidance in
 `../../ecosim-data-readiness/references/site_conflicts.md` under "HTML warning
 and conflict titles" when creating or refreshing the guide.
 
+### Document plant density
+
+Read the namelist's `pft_mgmt_in` from `run_dir/`. Decode the active
+`pft_type` and `pft_pltinfo` records selected by `pft_dflag` and `NZ`.
+For each PFT show the following in a visible HTML table, grouping identical
+records only when their topo units and year coverage remain clear.
+
+- PFT, represented taxa, establishment date, depth (m) and population per m²
+  read back from the file. Identify the biological unit counted.
+- Evidence type (site measurement, literature analogue, user prescription
+  or unresolved assumption), source link and precise locator, original
+  range and units, conversion, rationale and uncertainty.
+- For mixtures, explain the allocation and check the total where counts
+  are comparable. Distinguish initial population shares from cover and biomass.
+
+Link the management provenance. Cross-check the table against the selected
+NetCDF, JSON and workbook. Use a red warning heading for unsupported values,
+unresolved proxies or discrepancies. Explain missing entries when assembly
+is incomplete and mark plant density inapplicable for a verified bare site.
+Keep this setup report with the case, separate from model evaluation reports.
+
 ### Document the selected grid
 
 Read `grid_file_in` from the current namelist and inspect that NetCDF. Include
@@ -558,7 +586,8 @@ Before declaring the folder workable:
 5. Confirm `forc_periods` uses climate forcing years that exist in the source ERA5 or climate NetCDF.
 6. Confirm `delta_time=3600.` for hourly AmeriFlux/EcoSIM forcing.
 7. Confirm `atm_ghg_in` spans the requested simulation period; historical GHGs through 2023 are not sufficient for future SSP runs.
-8. Confirm `pft_mgmt_in` has active PFTs and reasonable planting density/depth units.
+8. Verify active planting densities and depths against the [HTML table](#document-plant-density)
+   and management provenance. Check the derivations, units and citations.
 9. Confirm soil-management selectors and event tables are plausible for fertilizer, tillage, and irrigation schedules.
 10. Confirm output frequency and `hist_fincl1` are appropriate for expected output volume.
 11. Confirm the HTML site guide exists at the site root, its local links resolve,
@@ -577,7 +606,8 @@ When finished, report:
 
 - run folder path (`result/<SITE_ID>/`) and the tracker summary (`result/<SITE_ID>/PROGRESS.md`)
 - namelist path (`result/<SITE_ID>/run_dir/<SITE_ID>.namelist`)
-- HTML site-guide path (`<site-folder>/<SITE_ID>.html`)
+- direct link to the checked HTML case report (`<site-folder>/<SITE_ID>.html`)
+  and a summary of plant densities, evidence and unresolved assumptions
 - shared parameter files copied into `input/` and their source paths
 - smoke-run result (exit, steps, history scan, wall time) and plant-trait findings with the report path
 - input files referenced by the namelist

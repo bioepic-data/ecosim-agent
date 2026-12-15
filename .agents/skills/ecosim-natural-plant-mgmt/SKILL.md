@@ -1,6 +1,6 @@
 ---
 name: ecosim-natural-plant-mgmt
-description: "Prepare, validate, and edit EcoSIM plant management inputs using pft_mgmt_in NetCDF, editable Excel workbooks, and optional PlantMgmtWriter.py JSON files. Use when creating or checking natural PFT management data, converting pft-mngt NetCDF to an Excel sheet for editing, converting edited Excel back to JSON or NetCDF, validating pft_type/pft_pltinfo/pft_mgmt entries, or preparing PlantMgmtWriter.py inputs for EcoSIM."
+description: "Derive natural plant population densities from literature for EcoSIM site cases and document them in the case HTML. Use for preparing, validating, editing or converting pft_mgmt_in NetCDF, Excel and PlantMgmtWriter.py JSON, including pft_type, pft_pltinfo and pft_mgmt."
 ---
 
 # EcoSIM Natural Plant Management
@@ -28,7 +28,7 @@ Read `references/plant_mgmt_contract.md` when you need exact NetCDF dimensions, 
 3. Set `pft_dflag = 0` for constant natural vegetation unless year-specific PFT composition or management is needed. With `pft_dflag = 0`, EcoSIM uses record 1. Store one reusable record (with a valid placeholder year for the JSON/Excel bridge), rather than duplicating it for each forcing year. This is constant management, not constant biomass, species shares, or an imposed ecosystem equilibrium. In the current reader, initial planting is read at initialization and management events are reread from record 1; subsequent annual regeneration is a model process. With `pft_dflag = 1`, the selected `PlantInfoMod.F90` matches the forcing year (`yeari`) to the NetCDF `year` record.
 4. Set each topo unit `NZ` to the active PFT count. Do not exceed `maxpfts = 5`; only the first `NZ` PFT entries matter.
 5. For each PFT, set `pft_type` to the validated six-character EcoSIM code. EcoSIM will use the first four characters plus the grid Koppen code when `KoppenClimZone_col > 0`, but keep the full validated code for clarity.
-6. For planting, use `DDMMYYYY = "01019999"` unless the user provides a site-specific date. Derive `Planting_population` as plants, shoots, tillers, or stems per square meter and `Planting_depth` in meters.
+6. For planting, use `DDMMYYYY = "01019999"` unless the user provides a site-specific date. Apply the [density evidence rules](#density-evidence-rules) to every active PFT, including when starting a new case from an existing file. Express `Planting_depth` in meters and cite the field or literature basis for its selection. Label assumed depths explicitly.
 7. For non-tree natural PFTs, set `mgmt` empty. For tree PFTs, add 12 monthly thinning events using `FractionCut = 0.01 / 12 = 0.0008333333`.
 
 ## Conversion Commands
@@ -48,12 +48,40 @@ JSON remains supported. To create NetCDF directly from JSON, use either the brid
 .venv-cmip6/bin/python applications/notebooks/scripts/PlantMgmtWriter.py input.json output.nc
 ```
 
-## Evidence Rules
+## Density evidence rules
 
-- Search the web or literature for typical density and planting depth when values are not provided. Cite sources in the response or derivation note.
-- Prefer species-specific stand density, seedling density, stem density, tiller density, or plant density. Convert all density units to plants m-2.
-- Avoid substituting percent cover, LAI, biomass, or seeding rate for plant density unless no better source exists; if used, label it as an assumption.
-- Convert depths to meters. If evidence is weak, use conservative defaults only with an explicit note: herbaceous PFTs often need shallow depths, tree seedlings need a larger initial depth.
+1. For new cases and changes to community composition, search site publications,
+   supplements and field inventories for each PFT's density at the modeled
+   establishment stage. Recheck retained PFTs when moving from a single species
+   to a mixture. Trace any template or benchmark number to its original evidence
+   before adopting it. A simulation input alone is a model assumption.
+2. Prefer measured site counts. Where missing, use published counts for comparable
+   species or functional groups in similar stands, climate, season, age and
+   management. Explain the transfer and the choice within the reported range.
+   Keep contrasting studies and uncertainty visible. Avoid summing pure-stand
+   densities or assigning the same community total to multiple PFTs.
+3. Preserve the counted unit and sampling area. Use the [unit conversions](references/plant_mgmt_contract.md#unit-conversions)
+   and show the arithmetic per m². Grass tillers can share one plant and EcoSIM
+   models branching separately. Convert using documented tillers per plant at
+   the same stage or label the proxy and uncertainty. Cover, LAI, biomass,
+   seed-bank counts and sown seeds alone cannot establish plant counts.
+4. Honor explicit user values or ratios and label them as prescribed. Derive
+   any unspecified base density from evidence and show the calculation. Keep
+   documented crop planting records and preserve values during file conversion
+   or controlled experiments. Never promote these choices to other sites.
+5. If no defensible estimate is available, record the search, remaining gap
+   and any supported sensitivity range. Flag an inherited value as unverified.
+   If a required density remains unknown, report it as unresolved and continue
+   independent setup work. Do not invent a default.
+
+Save the derivations in `<SITE_ID>_management_provenance.json` alongside the
+management files, preserving existing provenance. Identify each PFT, topo unit
+and applicable years. Record the source link/DOI and table, page or dataset
+record, species, site, stage, original count or range and units, conversion,
+chosen `Planting_population`, evidence type and limitations. For a prescribed
+value, cite the instruction. Reconcile the values with the active NetCDF
+records after writing. Include the results in the [case HTML](../ameriflux-namelist-generator/references/runfolder_workflow.md#document-plant-density)
+immediately after case creation.
 
 ## Tree Thinning Convention
 
