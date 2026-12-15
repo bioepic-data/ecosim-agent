@@ -48,6 +48,12 @@ The written file is named by the forcing years it contains, e.g. `result/US-Ha1/
 
 The `ameriflux-surgo-grid-extract` skill uses gSSURGO as the primary soil source and FAO HWSD v2.0 from `data/FAO_HWSD2` as fallback when gSSURGO is unavailable or has invalid/fill values. See [the skill instructions](.agents/skills/ameriflux-surgo-grid-extract/SKILL.md) for variable mappings and assumptions.
 
+Optional [Rosetta3 soil-hydraulic preprocessing](.agents/skills/ecosim-soil-hydraulics/SKILL.md)
+estimates van Genuchten parameters from existing grid profiles. Install
+`requirements-soil-hydraulics.txt` separately; `Tools/derive_van_genuchten.py`
+can produce a report or a new grid copy while retaining existing saturated
+conductivities and matching FC/WP using EcoSIM's initial matrix porosity.
+
 ## Skill Validation
 
 Validate skills against the Agent Skills standard with:

@@ -23,6 +23,11 @@ description: Extract soil profiles for EcoSIM from gSSURGO or FAO HWSD2, compare
 
 ## Workflow
 
+For optional van Genuchten–Mualem parameters derived from an existing grid,
+use [ecosim-soil-hydraulics](../ecosim-soil-hydraulics/SKILL.md). Its local
+Rosetta3 workflow writes a separate candidate grid and provenance report;
+ordinary extraction does not automatically replace the hydraulic scheme.
+
 Before deriving a grid, follow the site-evidence review in
 `../ecosim-data-readiness/references/site_conflicts.md`. Run
 `Tools/driving_data_conflicts.py` against the selected site/grid after generation
