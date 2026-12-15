@@ -169,7 +169,10 @@ def prepare(namelist_path, manifest_path, scratch, ecosim_root):
                     raise ValueError(f'{key} lacks selected year {data["year"]}')
         destination = scratch / 'input' / (key + path.suffix)
         copies.append(dict(key=key, source=str(path), destination=str(destination), sha256=digest(path)))
-        eco[key] = str(destination)
+        # The case always executes in scratch/run_dir. Relative sibling paths
+        # avoid expanding long project paths beyond the Fortran namelist buffer.
+        # Keep absolute identities separately in input_files for provenance.
+        eco[key] = str(Path('..') / 'input' / destination.name)
     year = data['year']
     eco.update(case_name='output_check_' + re.sub(r'[^A-Za-z0-9_]', '_', str(data['site_id'])),
                start_date=f'{year:04d}0101000000', continue_run=False,

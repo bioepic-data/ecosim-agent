@@ -16,6 +16,59 @@ from Tools.test_driving_data_conflicts import write_grid
 
 
 class PreflightTests(unittest.TestCase):
+    def test_prognostic_plants_do_not_require_prescribed_trait_fields(self):
+        with nc.Dataset(self.root/'pft.nc', 'a') as ds:
+            for name in ('IROOTJK', 'MFRUTL', 'CCPOLT', 'RTNSC', 'LFPRTC', 'CANHT'):
+                if name in ds.variables:
+                    ds.renameVariable(name, 'unused_' + name)
+        self.assertFalse(any(f['category'] in ('pft_parameters', 'plant_management')
+                             for f in self.errors()))
+
+    def test_prescribed_trait_requirements_follow_reader_modes(self):
+        conditional = {'IROOTJK', 'MFRUTL', 'CCPOLT', 'RTNSC', 'LFPRTC', 'CANHT'}
+        for flags, expected in [
+                ({}, set()),
+                ({'ldo_sp_mode': False, 'ats_cpl_mode': False}, set()),
+                ({'ldo_sp_mode': True}, conditional - {'CANHT'}),
+                ({'ldo_radiation_test': True}, conditional - {'CANHT'}),
+                ({'ats_cpl_mode': True}, conditional - {'RTNSC', 'LFPRTC'}),
+                ({'ldo_sp_mode': True, 'ats_cpl_mode': True}, conditional)]:
+            with self.subTest(flags=flags):
+                names = pre.required_pft_reads(self.model, flags)
+                self.assertEqual(names & conditional, expected)
+                self.assertIn('VCMX', names)
+
+    def test_soil_evap_dmeff_is_grid_only(self):
+        self.nml.write_text(self.nml.read_text().replace('&ecosim\n', '&ecosim\nsoil_evap_dmeff=.5\n'))
+        self.assertTrue(any(f['category']=='namelist' and 'soil_evap_dmeff' in f['message']
+                            for f in self.errors()))
+
+    def test_soil_evap_dmeff_is_optional_and_validated_when_present(self):
+        with nc.Dataset(self.root/'grid.nc', 'a') as ds:
+            if 'soil_evap_dmeff' in ds.variables:
+                ds.renameVariable('soil_evap_dmeff', 'unused_soil_evap_dmeff')
+        self.assertFalse(any(f['category']=='grid' for f in self.errors()))
+        with nc.Dataset(self.root/'grid.nc', 'a') as ds:
+            ds.createVariable('soil_evap_dmeff', 'f8', ('ntopou',), fill_value=9.)[:] = .75
+        self.assertFalse(any(f['category']=='grid' for f in self.errors()))
+        for value in [-.1, float('nan'), float('inf'), 9.]:
+            with self.subTest(value=value):
+                self.edit('grid.nc', 'soil_evap_dmeff', (), value)
+                self.assertTrue(any(f['category']=='grid' for f in self.errors()))
+
+    def test_soil_evap_dmeff_rejects_layer_axes_and_packing(self):
+        with nc.Dataset(self.root/'grid.nc', 'a') as ds:
+            if 'soil_evap_dmeff' in ds.variables:
+                ds.renameVariable('soil_evap_dmeff', 'unused_soil_evap_dmeff')
+            ds.createVariable('soil_evap_dmeff', 'f8', ('ntopou','nlevs'))[:] = .5
+        self.assertTrue(any('soil_evap_dmeff' in f['message'] for f in self.errors()))
+        with nc.Dataset(self.root/'grid.nc', 'a') as ds:
+            ds.renameVariable('soil_evap_dmeff', 'layer_soil_evap_dmeff')
+            var = ds.createVariable('soil_evap_dmeff', 'f8', ('ntopou',))
+            var[:] = .5
+            var.scale_factor = 1.
+        self.assertTrue(any('packed' in f['message'] for f in self.errors()))
+
     def test_phenology_normalizations_keep_parameter_specific_positive_bounds(self):
         names = ['GrothStageNorm4VegetaPheno', 'GrothStageNorm4ReprodPheno']
         with nc.Dataset(self.root/'pft.nc', 'a') as ds:
@@ -258,6 +311,22 @@ stop_option='nyears'
     def test_constant_mode_rejects_ambiguous_extra_records(self):
         self.edit('plant.nc', 'pft_dflag', (), 0)
         self.assertTrue(any('exactly one reusable' in f['message'] for f in self.errors()))
+
+    def test_runtime_planting_layouts_and_groupx_validation(self):
+        for suffix in ('', ' 2.0', ' 0 -1', ' 1 12.5'):
+            with self.subTest(suffix=suffix):
+                value = '01012001 1 0.01' + suffix
+                self.edit('plant.nc', 'pft_pltinfo', (0, 0, 0, slice(None)), b' ')
+                self.edit('plant.nc', 'pft_pltinfo', (0, 0, 0, slice(0, len(value))),
+                          np.array(list(value), dtype='S1'))
+                self.assertFalse(self.errors())
+        for suffix in (' 2 12', ' 1 -1', ' 1 nan', ' 1 inf', ' 1 12 extra'):
+            with self.subTest(suffix=suffix):
+                value = '01012001 1 0.01' + suffix
+                self.edit('plant.nc', 'pft_pltinfo', (0, 0, 0, slice(None)), b' ')
+                self.edit('plant.nc', 'pft_pltinfo', (0, 0, 0, slice(0, len(value))),
+                          np.array(list(value), dtype='S1'))
+                self.assertTrue(any(f['category'] == 'plant_management' for f in self.errors()))
 
     def test_annual_mode_still_requires_every_forcing_year(self):
         self.constant_plant_file()

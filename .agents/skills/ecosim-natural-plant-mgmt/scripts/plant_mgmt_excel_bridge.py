@@ -167,7 +167,8 @@ def masked_int(value: Any, default: int = 0) -> int:
     return int(value)
 
 
-def nc_to_config(path: Path) -> dict[str, Any]:
+def nc_to_config(path: Path, *, planting_parser=parse_planting) -> dict[str, Any]:
+    """Read management, optionally using a model-specific planting validator."""
     with nc.Dataset(path) as ds:
         years = [int(y) for y in ds.variables["year"][:]]
         pft_dflag = int(ds.variables["pft_dflag"][:])
@@ -194,7 +195,7 @@ def nc_to_config(path: Path) -> dict[str, Any]:
                     mgmt_count = masked_int(nmgnts[iy, itu, ipft], default=0)
                     pft = {
                         "pft_type": text_value(pft_type[iy, itu, ipft]),
-                        "planting": parse_planting(text_value(pft_pltinfo[iy, itu, ipft])),
+                        "planting": planting_parser(text_value(pft_pltinfo[iy, itu, ipft])),
                         "mgmt": [],
                     }
                     for im in range(max(0, mgmt_count)):

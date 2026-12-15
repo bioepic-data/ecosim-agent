@@ -102,6 +102,25 @@ def required_reads(path, file_id, optional=(), procedure=None):
     return names - set(optional)
 
 
+def required_pft_reads(model, eco):
+    """Match conditional ReadPlantTraitTable reads to the selected plant mode."""
+    conditional = {'IROOTJK', 'MFRUTL', 'CCPOLT', 'RTNSC', 'LFPRTC', 'CANHT'}
+    names = required_reads(Path(model) / 'f90src/IOutils/PlantInfoMod.F90',
+                           'pft_nfid', conditional, procedure='ReadPlantTraitTable')
+    # Both controls default to false in EcoSIMCtrlMod. These fields must not
+    # become mandatory for ordinary prognostic vegetation cases.
+    ats = eco.get('ats_cpl_mode', False)
+    # The standalone driver also turns prescribed mode on for radiation tests.
+    prescribed = eco.get('ldo_sp_mode', False) or eco.get('ldo_radiation_test', False)
+    if ats or prescribed:
+        names.update({'IROOTJK', 'MFRUTL', 'CCPOLT'})
+    if prescribed:
+        names.update({'RTNSC', 'LFPRTC'})
+    if ats:
+        names.add('CANHT')
+    return names
+
+
 def checked_numbers(var, selection=None):
     data = var[:] if selection is None else var[selection]
     if np.any(np.ma.getmaskarray(data)) or not np.all(np.isfinite(np.ma.getdata(data))):
@@ -199,6 +218,33 @@ def bounds(ds, grid_bounds=None):
         result.append(tuple(map(int, (a,b,c,d))))
     if grid_bounds is not None and result != grid_bounds:
         raise ValueError(f'Management topographic bounds {result} differ from grid {grid_bounds}')
+    return result
+
+
+def parse_model_planting(value):
+    """Validate the 3/4/5-field layouts read by PlantInfoMod.readplantinginfo.
+
+    Keep this runtime-reader contract separate from the Excel bridge's
+    three-field editing contract so extra fields cannot be silently dropped.
+    """
+    parts = value.split()
+    if not parts:
+        return {}
+    if len(parts) not in (3, 4, 5):
+        raise ValueError('Planting record requires 3, 4 or 5 fields')
+    result = dict(DDMMYYYY=parts[0].zfill(8),
+                  Planting_population=float(parts[1]), Planting_depth=float(parts[2]))
+    if len(parts) == 4:
+        result['Maximum_population'] = float(parts[3])
+    elif len(parts) == 5:
+        if parts[3] not in ('0', '1'):
+            raise ValueError('Planting GROUPX flag must be 0 or 1')
+        flag, group = int(parts[3]), float(parts[4])
+        result['Read_GROUPX'] = flag
+        if flag:
+            if not np.isfinite(group) or group < 0:
+                raise ValueError('Planting GROUPX must be finite and nonnegative')
+            result['GROUPX'] = group
     return result
 
 
@@ -390,13 +436,26 @@ def validate(namelist, *, run_cwd=None, text=None, site_id=None, model_root=None
             scheme = str(eco.get('soil_hydraulic_scheme', 'ecosim')).strip().lower()
             if scheme not in ('ecosim', 'van_genuchten', 'van_genuchten_mualem'):
                 raise ValueError(f'Unsupported soil_hydraulic_scheme: {scheme}')
-            optional = {'fAeroScalar', 'VG_ALPHA', 'VG_N', 'VG_THETA_R', 'VG_L'}
+            optional = {'fAeroScalar', 'VG_ALPHA', 'VG_N', 'VG_THETA_R', 'VG_L', 'soil_evap_dmeff'}
             schema = required_reads(model / 'f90src/IOutils/readimod.F90', 'grid_nfid', optional)
             if scheme != 'ecosim':
                 schema.update(('VG_ALPHA', 'VG_N', 'VG_THETA_R'))
                 if 'VG_L' in ds.variables:
                     schema.add('VG_L')
             require(ds, schema)
+            if 'soil_evap_dmeff' in ds.variables:
+                var = ds['soil_evap_dmeff']
+                if var.dimensions != ('ntopou',) or var.dtype.kind not in 'if':
+                    raise ValueError('soil_evap_dmeff: expected numeric values over (ntopou)')
+                if any(attr in var.ncattrs() for attr in ('scale_factor', 'add_offset')):
+                    raise ValueError('soil_evap_dmeff: packed scale/offset storage is unsupported')
+                for attr in ('_FillValue', 'missing_value'):
+                    if attr in var.ncattrs():
+                        value = np.asarray(var.getncattr(attr))
+                        if value.size != 1 or value.dtype.kind not in 'if':
+                            raise ValueError(f'soil_evap_dmeff: {attr} must be a numeric scalar')
+                if np.any(checked_numbers(var) < 0):
+                    raise ValueError('soil_evap_dmeff: values must be finite and nonnegative')
             layers = {int(v) for v in re.findall(r'(?im)^\s*JZ\s*=\s*(\d+)', source_text(model / 'f90src/Mesh/GridMod.F90'))}
             if len(layers) != 1 or 'nlevs' not in ds.dimensions or len(ds.dimensions['nlevs']) != next(iter(layers)):
                 raise ValueError(f'nlevs must match the standalone GridMod JZ setting {sorted(layers)}')
@@ -441,7 +500,7 @@ def validate(namelist, *, run_cwd=None, text=None, site_id=None, model_root=None
         nonlocal pft_names
         with nc.Dataset(selected['pft_file_in']) as ds:
             check_shared_plant_parameters(ds, model)
-            schema = required_reads(model / 'f90src/IOutils/PlantInfoMod.F90', 'pft_nfid', ['IROOTJK', 'CANHT'], procedure='ReadPlantTraitTable')
+            schema = required_pft_reads(model, eco)
             require(ds, schema)
             for key, dim in [('pfts', 'npfts'), ('pfts_long', 'npft'), ('pfts_short', 'npft'),
                              ('koppen_clim_no', 'nkopenclms'), ('koppen_clim_short', 'nkopenclms'),
@@ -545,7 +604,7 @@ def validate(namelist, *, run_cwd=None, text=None, site_id=None, model_root=None
                 vals = checked_numbers(ds['nmgnts'], (slice(None), it, slice(0, int(active))))
                 if np.any(vals < 0) or np.any(vals > 24) or np.any(vals != vals.astype(int)):
                     raise ValueError('nmgnts exceeds event capacity or is not a nonnegative integer')
-        cfg = bridge.nc_to_config(selected['pft_mgmt_in'])
+        cfg = bridge.nc_to_config(selected['pft_mgmt_in'], planting_parser=parse_model_planting)
         validate_events(cfg)
         enum_text = source_text(model / 'f90src/Modelconfig/ElmIDMod.F90')
         def enum(prefix):
