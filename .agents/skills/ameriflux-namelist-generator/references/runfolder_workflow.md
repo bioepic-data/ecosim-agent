@@ -440,8 +440,35 @@ The script:
 4. evaluates the `<case>.plant_trait.desc.<start_year>` the run wrote with the
    `ecosim-plant-trait-sanity-check` checker in strict physiology mode, saving
    `smoke_run/<SITE_ID>_plant_trait_check.{json,md}`;
-5. writes `smoke_run/smoke_summary.json` and refreshes the progress tracker
+5. checks establishment separately from numerical success, saving
+   `smoke_run/plant_establishment.json` and the `establishment_check` member of
+   `smoke_summary.json`, and printing each warning;
+6. writes `smoke_run/smoke_summary.json` and refreshes the progress tracker
    (`smoke_test` and `plant_traits` steps).
+
+Check plants that were actually planted/initialized during the run, using
+management chronology together with live pools, emergence stages/axis height,
+PFT canopy GPP and explicit failed-emergence logs. Read every history split and
+retain warnings for a failed cohort even if another cohort/PFT succeeds. The
+automatic screen uses positive plant pools as evidence of a started plant and
+reports PFT slots; review management and cohort timing separately for rotations.
+When verified chronology/log evidence confirms a planting but every pool stays
+zero, pass `--planted-slot <1-based-history-slot>` to the standalone checker
+(repeat for several slots) and retain the planting evidence with its report.
+Positive population alone, a selected PFT slot, tiny LAI residues or finite
+output do not prove establishment. Do not call an unplanted future crop a failed
+plant. If planting was too late for assessment, dormancy is plausible or fields
+are missing, say establishment remains unverified within the sampled window.
+Surface observed failure or missing establishment as a warning before production;
+keep the numerical exit verdict separate. This warning does not itself change
+parameters, launch additional runs, or require another approval.
+
+An existing run can be checked without rerunning EcoSIM:
+
+```bash
+python Tools/plant_establishment.py /path/to/smoke_run --case <CASE> \
+  --log /path/to/smoke_run/smoke.log --output /chosen/evaluations/plant_establishment.json
+```
 
 The deterministic check is only the first layer. Then follow the
 `ecosim-plant-trait-sanity-check` skill for the site's species: gather web

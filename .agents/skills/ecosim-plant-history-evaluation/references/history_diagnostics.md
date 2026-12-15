@@ -60,6 +60,55 @@ matter/m². A missing unit is uncertainty. Use a documented carbon fraction
 only when converting a dry-mass measurement; do not apply it twice. Likewise,
 BIF organ `Total` chemistry does not establish leaf N/P concentrations.
 
+## Photosynthetic diagnostic consistency
+
+When evaluating pigment/protein allocation or C4 capacity, trace both
+`StomatesMod::PhotosynsDiag` and the active C3/C4 photosynthesis calculations,
+then the history update. A changed process coefficient does not establish that
+the emitted chlorophyll or Jmax uses that coefficient. Compare with the actual
+executable's source snapshot; do not reinterpret old histories using current
+source coefficients.
+
+- Distinguish protein C, protein mass, chlorophyll C, chlorophyll mass and N.
+  A protein-C/chlorophyll-C divisor is not a chlorophyll a:b ratio. Converting
+  a literature mass ratio requires both carbon fractions and a matching protein
+  pool (antenna proteins, photosystem complexes or broader light-reaction
+  machinery). Treat unsupported numerical conversions as uncertain.
+- `CHL` allocates leaf protein C to chlorophyll-associated protein;
+  `fCHLMESO` partitions that associated protein between mesophyll and bundle
+  sheath. With protein C per leaf area `P`, `q=CHL`, `f=fCHLMESO` and the
+  executable's divisors `rM`, `rBS`, reconstruct
+  `ChlC_M=P*q*f/rM`, `ChlC_BS=P*q*(1-f)/rBS`.
+  The mesophyll chlorophyll fraction is
+  `(f/rM)/(f/rM+(1-f)/rBS)`, not generally `f`.
+  Recompute it whenever either conversion changes; a previously supported
+  protein-partition value need not preserve the same chlorophyll partition.
+- Compare reconstructed chlorophyll with `LeafC4ChlC_pft` (mesophyll in C4)
+  and `LeafChlC_pft` (total), checking mg C versus g C, active masks and matched
+  averaging/area denominators. `LeafProteinN_pft` is a protein-N-equivalent
+  diagnostic: verify its conversion to protein C in the selected executable;
+  do not replace it with total leaf N or assume its divisor is `CNWL`.
+- In the inspected C4 implementation, `JMax25C_photo_pft` is mesophyll Jmax,
+  not the sum of the compartments. Reconstruct it from mesophyll chlorophyll
+  C and the selected ETMX with its reader conversion. Label a separately
+  reconstructed bundle-sheath capacity explicitly. Separate 25-degree reference
+  capacity from temperature response, activation and water/product feedback.
+  Inspect the static trait screener's Jmax:Vcmax formula as well: versions of
+  `check_plant_trait_desc.py` use a legacy C4 divisor of 3.7. A pass or warning
+  from that formula does not validate a different compiled divisor; replace
+  that interpretation with the case-specific reconstruction and record the
+  legacy-formula limitation without rewriting the original screening result.
+- The C4 `dCAN_GPP_CLIM_pft` and `dCAN_GPP_eLIM_pft` differences describe
+  mesophyll fixation capacity versus realized fixation. Their signs can identify
+  which mesophyll branch binds, but do not uniquely identify whole-leaf or
+  bundle-sheath limitation, nor prove biased incident radiation. A combined C4
+  product pool likewise does not identify its individual compartments.
+
+If process and diagnostic conversions disagree, flag the affected history
+fields as inconsistent. Correct all affected process/diagnostic sites together
+when authorized, preferably using shared coefficients, and verify the emitted
+relationships in a matched run before using those fields to infer limitation.
+
 ## Crop phenology table
 
 Every crop-output evaluation must show a table with **phenological stage,

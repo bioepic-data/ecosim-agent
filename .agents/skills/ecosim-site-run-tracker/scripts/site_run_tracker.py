@@ -400,6 +400,13 @@ def scan_plant_traits(site: Site) -> Result:
     if "errors" not in traits:
         return "failed", f"Trait check {traits.get('status')}: {traits.get('detail', '')}", []
     detail = f"{traits['errors']} ERROR, {traits['warnings']} WARN"
+    review = traits.get('review_summary')
+    if review:
+        parameters = review['parameter_screening']
+        gaps = review['evidence_gaps']
+        detail += (f"; input/physiology {parameters['ERROR']} ERROR, {parameters['WARN']} WARN"
+                   f"; evidence gaps {gaps['ERROR']} ERROR, {gaps['WARN']} WARN"
+                   f"; class evidence {review['class_evidence_validation']['status']}")
     evidence = [traits["report"]] if traits.get("report") else []
     fix_status = summary.get("trait_fix_status")
     rounds = summary.get("trait_rounds") or []
@@ -409,9 +416,10 @@ def scan_plant_traits(site: Site) -> Result:
         detail += f"; corrections {fix_status} ({applied} applied over {len(rounds)} round(s))"
         if unresolved:
             detail += "; unresolved: " + ", ".join(f"{u['variable']} ({u['reason']})" for u in unresolved)
-        if fix_status == "fixed":
-            return "done", detail, evidence
-        return "failed", detail, evidence
+        if fix_status != "fixed":
+            return "failed", detail, evidence
+        # A completed correction round cannot override current strict errors
+        # or certify evidence that is still missing. Use the current verdict.
     if not traits.get("web_evidence"):
         detail += "; deterministic only, add web evidence and rerun with --trait-only"
     if traits["errors"]:

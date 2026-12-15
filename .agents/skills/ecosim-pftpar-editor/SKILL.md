@@ -63,6 +63,11 @@ For a run/check/correct loop on an existing case, use
 [ecosim-trait-correction-short-run](../ecosim-trait-correction-short-run/SKILL.md).
 It defaults to five-day simulations and validates model-generated trait output.
 
+Before choosing `HYP_TB` or `HYP_RTT` for emergence or thermal-zone experiments,
+read [seedling thermal-time traits](../ecosim-plant-trait-sanity-check/references/seedling_thermal_time.md).
+The base is an explicit PFT trait; a zone-based calibration prior does not
+authorize an automatic NetCDF change or a compensating change to the rate.
+
 1. List available PFT codes and locate the record before editing:
 
    ```python

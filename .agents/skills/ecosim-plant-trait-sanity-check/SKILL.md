@@ -28,6 +28,11 @@ unresolved; missing evidence must stay visible. The description stays read-only.
 
 Always back parameter-value judgments for `plant_trait.*.desc` files with web search unless the user explicitly asks for an offline/local-only check. Treat deterministic checker results as a first pass, not as sufficient evidence that ecological or physiological parameter values are correct.
 
+For seedling emergence, `HYP_TB`, `HYP_RTT`, or their relationship with thermal
+zone `ZTYPI`, read [seedling thermal-time traits](references/seedling_thermal_time.md).
+It distinguishes the explicit PFT base temperature from thermal-zone effects
+on carbon supply, and separates maize calibration priors from sourced evidence.
+
 ## Workflow
 
 1. Locate the target `plant_trait.*.desc` file. If the user gives no path, prefer a local path they recently mentioned, then search under `data/`, then under the repository.
@@ -42,6 +47,14 @@ For an exploratory/offline review, `--require-class-evidence` may be omitted,
 but the class verdict remains incomplete when evidence is unresolved. A
 prescribed sensitivity may retain unsupported choices with that limitation
 explicitly reported; do not claim scientific readiness or validated classes.
+
+Establish the review context before interpreting those flags. A requested
+sensitivity is not permission to recalibrate its inherited PFT traits. Keep the
+same deterministic and strict findings visible, compare them with the matched
+control, and distinguish a completed numerical experiment from scientific
+readiness. Do not change thresholds, drop class items, fabricate evidence or
+retune unrelated traits to obtain a clean report. Reuse applicable existing
+evidence, then research missing support within the requested scope.
 
 3. Keep the default grid scope unless the user explicitly asks for another grid. The default is equivalent to:
 
@@ -61,7 +74,13 @@ python3 .agents/skills/ecosim-plant-trait-sanity-check/scripts/check_plant_trait
 python3 .agents/skills/ecosim-plant-trait-sanity-check/scripts/check_plant_trait_desc.py /absolute/path/to/plant_trait.1930.desc --web-evidence /absolute/path/to/web_evidence.json
 ```
 
-7. Report findings by severity. Lead with `ERROR` findings, then `WARN` findings, and include the plant code, grid tuple, parameter name, source line, and web source when applicable.
+7. Report findings by severity **and kind**, using the checker's `review_summary`.
+   Distinguish input/physiology findings from unresolved evidence/readback gaps.
+   A strict evidence-gap error means validation is incomplete, not that the
+   supplied parameter is demonstrably wrong. Invalid codes, missing class rows,
+   label/code mismatches and source-backed contradictions remain parameter
+   findings. Preserve the full severity counts and nonzero strict exit status.
+   Include plant code, grid tuple, parameter, source line and applicable source.
 8. Report two separate verdicts: **parameter screening** and **literature-review
    coverage**. With zero findings, say only that the selected blocks passed the
    implemented screens and supplied evidence comparisons. State which trait
@@ -70,6 +89,21 @@ python3 .agents/skills/ecosim-plant-trait-sanity-check/scripts/check_plant_trait
    ecologically validated, or comprehensively reviewed unless the coverage audit
    supports that claim. A five-day read-back of one parameter does not complete
    the site's broader trait review; retain that limited scope.
+
+   Report class encoding/readback separately from ecological support for all 14
+   items. Rotation summaries must recompute these counts over every crop-year;
+   do not retain the first year's verdict as the combined verdict. The smoke
+   runner includes the same `review_summary` in its JSON and readable report.
+
+   For a sensitivity, establish inherited findings from the actual control
+   description and selected input provenance. Matching PFT names or file paths
+   alone is insufficient. Record changed traits and distinguish unchanged
+   control findings from new or changed findings; if the control is unavailable,
+   say inheritance is unverified. An inherited or user-prescribed value remains
+   subject to the same screen and evidence requirements. Explain strict
+   failures without calling an unchanged finding a regression caused by the
+   tested parameter. Preserve old run reports and write a separately identified
+   reassessment when updating the checker or evidence.
 
 ## What Is Checked
 

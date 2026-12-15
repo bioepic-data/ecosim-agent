@@ -79,6 +79,16 @@ not an automatic substitute for missing observations.
 
 ## Common Overrides
 
+After every preflight/smoke run, check whether plants that actually started in
+the simulated window established. The smoke helper records and prints a separate
+`establishment_check` warning for logged failed emergence or biomass/reserves
+without emergence or canopy activity. Review planting dates, rotation slots and
+season coverage; population counts alone do not prove planting or survival.
+Missing diagnostics or a late planting window mean establishment is unverified,
+not proven biological failure. Report this warning before a full run even when
+exit status, finite-output checks and static traits pass. See the establishment
+check in [the smoke workflow](references/runfolder_workflow.md#smoke-run-and-plant-trait-evaluation).
+
 Before a full run intended for comparison with observations, use
 [`ecosim-evaluation-output-check`](../ecosim-evaluation-output-check/SKILL.md)
 to verify the required history fields in an isolated one-year run and carry the

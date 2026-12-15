@@ -15,6 +15,7 @@ from typing import Any, Dict, Iterable, List, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from plant_class_validation import CLASS_CODES, CLASS_SECTION, THERMAL_FIELDS, class_records, load_pft_values, decode, constraint_match
+from trait_review_summary import partition_findings, summarize_review, review_summary_lines
 
 SECTION_NAMES = {
     "PLANT CLASS INFORMATION",
@@ -1817,6 +1818,9 @@ def render_markdown(
 ) -> str:
     errors = sum(1 for f in findings if f.severity == "ERROR")
     warnings = sum(1 for f in findings if f.severity == "WARN")
+    plants = [block_summary(block, findings) for block in selected]
+    raw_findings = [f.as_dict() for f in findings]
+    review = summarize_review(raw_findings, plants)
     lines = [
         "# EcoSIM plant trait sanity check",
         "",
@@ -1829,16 +1833,21 @@ def render_markdown(
         f"- Numeric class readback: {pft_file or 'not supplied; decoded from printed labels where unambiguous'}",
         f"- Findings: {errors} ERROR, {warnings} WARN",
         "",
-        "## Findings",
-        "",
     ]
+    lines.extend('- '+line for line in review_summary_lines(review))
+    lines.extend(['', '## Findings', ''])
 
     if findings:
-        for finding in findings:
-            location = f"{finding.pft_code} NZ={finding.nz} NY={finding.ny} NX={finding.nx}"
-            lines.append(
-                f"- {finding.severity} line {finding.line} `{location}` `{finding.parameter}`: {finding.message}"
-            )
+        for group, rows in partition_findings(raw_findings, plants).items():
+            if not rows:
+                continue
+            lines.extend(['### '+('Input and physiology' if group == 'parameter_screening' else 'Unresolved evidence or readback'), ''])
+            for finding in rows:
+                location = f"{finding['pft_code']} NZ={finding['nz']} NY={finding['ny']} NX={finding['nx']}"
+                lines.append(
+                    f"- {finding['severity']} line {finding['line']} `{location}` `{finding['parameter']}`: {finding['message']}"
+                )
+            lines.append('')
     else:
         lines.append("- No ERROR or WARN findings for the selected grid.")
 
@@ -1889,8 +1898,11 @@ def build_json(
 ) -> Dict[str, object]:
     classifications = [r for block in selected for r in (block.class_validation or class_records(block))]
     counts = {s:sum(r['status']==s for r in classifications) for s in ('validated','unresolved','invalid','contradicted')}
+    plants = [block_summary(block, findings) for block in selected]
+    raw_findings = [finding.as_dict() for finding in findings]
     return {
         "source_file": str(path),
+        "source_file_sha256": hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None,
         "grid_scope": {"ny": ny, "nx": nx},
         "web_evidence_file": str(web_evidence) if web_evidence else None,
         "strict_physiology": strict_physiology,
@@ -1905,8 +1917,9 @@ def build_json(
             "ERROR": sum(1 for f in findings if f.severity == "ERROR"),
             "WARN": sum(1 for f in findings if f.severity == "WARN"),
         },
-        "findings": [finding.as_dict() for finding in findings],
-        "plants": [block_summary(block, findings) for block in selected],
+        "findings": raw_findings,
+        "plants": plants,
+        "review_summary": summarize_review(raw_findings, plants),
     }
 
 
