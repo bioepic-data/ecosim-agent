@@ -45,8 +45,12 @@ if str(PROJECT_ROOT) not in sys.path:
 
 from Tools.run_progress import update_progress  # noqa: E402
 from Tools.case_preflight import enforce as enforce_preflight, PreflightError  # noqa: E402
+from Tools.plant_establishment import check as check_establishment  # noqa: E402
 
 TRAIT_CHECKER = PROJECT_ROOT / ".agents" / "skills" / "ecosim-plant-trait-sanity-check" / "scripts" / "check_plant_trait_desc.py"
+if str(TRAIT_CHECKER.parent) not in sys.path:
+    sys.path.insert(0, str(TRAIT_CHECKER.parent))
+from trait_review_summary import summarize_review, review_summary_lines  # noqa: E402
 HISTORY_CHECKER = ECOSIM_ROOT / ".agents" / "skills" / "ecosim-smoke-run" / "scripts" / "check_history.py"
 EXE_ENV = "ECOSIM_EXE"
 DEFAULT_YEARS = 2
@@ -170,8 +174,12 @@ def check_traits(smoke_dir: Path, site: str, case: str, evidence: Optional[Path]
     # including a later crop that does not occur in the first description file.
     report = dict(reports[0])
     report["source_files"] = [str(p) for p in descs]
-    report["findings"] = [finding for data in reports for finding in data.get("findings", [])]
-    report["plants"] = [plant for data in reports for plant in data.get("plants", [])]
+    report["findings"] = [dict(finding, source_file=data['source_file'])
+                          for data in reports for finding in data.get("findings", [])]
+    report["plants"] = [dict(plant, source_file=data['source_file'])
+                        for data in reports for plant in data.get("plants", [])]
+    report['review_summary'] = summarize_review(report['findings'], report['plants'])
+    report['source_file_sha256s'] = {data['source_file']: data.get('source_file_sha256') for data in reports}
     report["finding_counts"] = {severity: sum(data.get("finding_counts", {}).get(severity, 0) for data in reports)
                                 for severity in ("ERROR", "WARN")}
     report["total_blocks"] = sum(data.get("total_blocks", 0) for data in reports)
@@ -186,6 +194,7 @@ def check_traits(smoke_dir: Path, site: str, case: str, evidence: Optional[Path]
     report_md = smoke_dir / f"{site}_plant_trait_check.md"
     report_json.write_text(json.dumps(report, indent=2) + "\n")
     report_md.write_text("# Plant-trait review across smoke years\n\n" +
+                         "\n".join('- '+line for line in review_summary_lines(report['review_summary'])) + "\n\n" +
                          "\n".join(f"- {f['severity']} {f.get('pft_code', '?')} {f['parameter']}: {f['message']}"
                                    for f in report['findings']) + "\n")
     counts = report["finding_counts"]
@@ -195,6 +204,7 @@ def check_traits(smoke_dir: Path, site: str, case: str, evidence: Optional[Path]
         "desc_files": [str(p) for p in descs],
         "errors": counts.get("ERROR", 0),
         "warnings": counts.get("WARN", 0),
+        "review_summary": report['review_summary'],
         "web_evidence": str(evidence) if evidence else None,
         "report": str(report_md),
         "findings": [
@@ -275,6 +285,8 @@ def smoke_round(args, site: str, site_root: Path, smoke_dir: Path, text: str, ca
         "pft_file": str(namelist_pft_file(site_root / "run_dir" / f"{site}.namelist")),
     }
     summary["trait_check"] = check_traits(smoke_dir, site, case, find_web_evidence(site_root, site, args.web_evidence))
+    summary['establishment_check'] = check_establishment(smoke_dir, case, smoke_dir/'smoke.log')
+    (smoke_dir/'plant_establishment.json').write_text(json.dumps(summary['establishment_check'], indent=2)+'\n')
     return summary
 
 
@@ -283,6 +295,10 @@ def report(summary: Dict[str, Any]) -> None:
         f"Run: {summary['status']} (exit {summary['returncode']}, nstep {summary['nstep']}/{summary['expected_nstep']}, "
         f"history {summary['history_scan']['status']}, {summary['wall_seconds']} s)"
     )
+    establishment = summary.get('establishment_check', {})
+    print(f"Plant establishment: {establishment.get('status', 'unverified')}")
+    for warning in establishment.get('warnings', []):
+        print(f"  WARNING: {warning}")
     traits = summary["trait_check"]
     print(
         f"Plant traits: {traits['status']}"
@@ -291,6 +307,9 @@ def report(summary: Dict[str, Any]) -> None:
     )
     for finding in traits.get("findings", []):
         print(f"  {finding}")
+    if traits.get('review_summary'):
+        for line in review_summary_lines(traits['review_summary']):
+            print(f"  {line}")
 
 
 def correction_round(site: str, site_root: Path, smoke_dir: Path, summary: Dict[str, Any], evidence: Optional[Path]):
@@ -355,6 +374,8 @@ def main(argv: Optional[List[str]] = None) -> int:
             return 2
         summary = json.loads(summary_file.read_text())
         summary["trait_check"] = check_traits(smoke_dir, site, case, find_web_evidence(site_root, site, args.web_evidence))
+        summary['establishment_check'] = check_establishment(smoke_dir, case, smoke_dir/'smoke.log')
+        (smoke_dir/'plant_establishment.json').write_text(json.dumps(summary['establishment_check'], indent=2)+'\n')
         rounds = summary.get("trait_rounds", [])
     else:
         rounds = []

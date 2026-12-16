@@ -25,6 +25,9 @@ description: Run the combined AmeriFlux to EcoSIM extraction workflow for site m
 2. Extract NADP and tDEP chemistry with `ameriflux-atmchem-info`.
 3. Extract soil profile data with `ameriflux-surgo-grid-extract` when gSSURGO inputs are provided.
 4. Optionally invoke `Tools/create_ecosim_climate_forcing.py` or `Tools/create_ecosim_grid_forcing.py`.
+   For grid creation, follow the [terrain and outlet guidance](../ecosim-data-readiness/references/terrain_evidence.md#align-lateral-outlets-when-preparing-a-single-column).
+   Set `ASPX` and `SL0` before generation, check the derived downslope
+   subsurface and surface boundaries, and document any explicit overrides.
 5. When grid, PFT-management, or soil-management NetCDF files are created or found, also create editable Excel sidecars under `result/<SITE_ID>/`:
    - `result/<SITE_ID>/<SITE_ID>_ecosim_grid.xlsx`
    - `result/<SITE_ID>/<SITE_ID>_pft_mgmt.xlsx`

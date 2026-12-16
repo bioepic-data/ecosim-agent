@@ -129,6 +129,42 @@ def explain_findings(findings, volume_audit=None):
                        resolution=resolution, evidence=evidence)
 
 
+def check_lateral_boundaries(ds, grid, finding):
+    """Check the selected single-column NetCDF, including previously edited grids."""
+    from Tools.create_ecosim_grid_forcing import LATERAL_BOUNDARIES, TERRAIN_SOURCE, downslope_boundaries
+
+    # One global boundary set cannot be inferred from the first of many slopes.
+    if any(name not in ds.variables or ds[name].size != 1 for name in ('ASPX', 'SL0')):
+        return
+    if any(len(ds.dimensions[d]) != 1 for d in ('ngrid', 'nrow', 'ncol') if d in ds.dimensions):
+        return
+    aspect, slope = (float(ds[k][:].item()) for k in ('ASPX', 'SL0'))
+    if not 0 <= slope < 90:
+        finding('error', 'slope_range', 'SL0 must be finite degrees in [0, 90).', grid)
+        return
+    if not 0 <= aspect <= 360:
+        return  # aspect_range reported by assess
+    defaults = downslope_boundaries(aspect, slope)
+    if slope == 0:
+        finding('warning', 'flat_terrain', 'SL0 is zero. Review the lateral outlets and lower boundary '
+                'because terrain gives no downslope direction.', grid)
+    for family, names in LATERAL_BOUNDARIES.items():
+        if any(name not in ds.variables or ds[name].size != 1 for name in names):
+            continue
+        actual = {name: float(ds[name][:].item()) for name in names}
+        expected = dict(zip(names, defaults[family]))
+        derived = all(getattr(ds[name], 'source', '') == TERRAIN_SOURCE for name in names)
+        # Preserve explicit closures and custom conductances. Flag open edges
+        # outside the downslope sector, and stale generated splits after edits.
+        off_slope = any(actual[k] > 0 and expected[k] == 0 for k in names)
+        stale = derived and any(not math.isclose(actual[k], expected[k], abs_tol=1e-7) for k in names)
+        if stale or (slope > 0 and off_slope):
+            finding('warning', f'{family}_boundary_alignment',
+                    f'Grid {family} boundaries differ from downslope routing for ASPX={aspect:g}°, '
+                    f'SL0={slope:g}°. Review explicit outlets or regenerate the grid from site metadata.',
+                    grid, actual=actual, expected=expected)
+
+
 def assess(site_id, input_dir, grid=None, site_data=None, namelist=None):
     directory = Path(input_dir)
     findings, inputs = [], {}
@@ -265,6 +301,7 @@ def assess(site_id, input_dir, grid=None, site_data=None, namelist=None):
                     finding('warning', 'aspect_unverified',
                             'ASPX has missing or provisional provenance; do not treat the angle as field evidence.',
                             grid, actual=aspect_evidence, parameter_source=source or 'not recorded')
+            check_lateral_boundaries(ds, grid, finding)
             profile = read(f'profile_{site_id}_source.json') or read(f'profile_{site_id}.json') or {}
             from Tools.soil_volume_checks import audit_soil_volumes, CONSTANTS
             volume_audit = audit_soil_volumes(ds, profile)

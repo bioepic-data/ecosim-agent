@@ -39,6 +39,10 @@ When asked to create a run folder for a site, build it under `result/<SITE_ID>/`
    - `result/<SITE_ID>/<SITE_ID>_ecosim_site.json`
    Then search `result/`, `inputs/`, `data/`, and the repository root.
 3. If climate, grid, soil, or plant-management files are missing, use the relevant AmeriFlux skills first: `ameriflux-era5-to-ecosim`, `ameriflux-surgo-grid-extract`, `ecosim-natural-plant-mgmt`, or `unified-ameriflux-extractor`.
+   For every new case, even with an existing management file, apply the
+   [density evidence rules](../ecosim-natural-plant-mgmt/SKILL.md#density-evidence-rules)
+   to each active plant type. Document measured or prescribed populations and
+   derive missing densities from literature before finalizing the case.
 4. Generate the namelist with the bundled script:
 
 ```bash
@@ -62,8 +66,10 @@ python .agents/skills/ameriflux-namelist-generator/scripts/create_ameriflux_name
    this schedule; see the [chronology contract](references/namelist_contract.md#grassland-and-cropland-default).
    Retain other ecosystems' existing chronology unless requested otherwise.
 7. Validate that referenced files exist from the namelist execution directory.
-8. For a run-folder request, create or refresh the site-root HTML guide after
-   assembly and update its status after the smoke run, including when blocked.
+8. Immediately after case assembly, create or refresh the site-root HTML
+   report with the [plant density table](references/runfolder_workflow.md#document-plant-density).
+   Link it in the completion response even for setup alone. Record pending,
+   skipped or blocked checks and update the guide after subsequent validation.
 
 When merging management sources or changing chronology, follow the run-folder
 workflow's Management Coverage and Code Evaluation step. Cover every selected
@@ -72,6 +78,16 @@ calling the inputs ready. Carry-forward is an explicitly authorized gap policy,
 not an automatic substitute for missing observations.
 
 ## Common Overrides
+
+After every preflight/smoke run, check whether plants that actually started in
+the simulated window established. The smoke helper records and prints a separate
+`establishment_check` warning for logged failed emergence or biomass/reserves
+without emergence or canopy activity. Review planting dates, rotation slots and
+season coverage; population counts alone do not prove planting or survival.
+Missing diagnostics or a late planting window mean establishment is unverified,
+not proven biological failure. Report this warning before a full run even when
+exit status, finite-output checks and static traits pass. See the establishment
+check in [the smoke workflow](references/runfolder_workflow.md#smoke-run-and-plant-trait-evaluation).
 
 Before a full run intended for comparison with observations, use
 [`ecosim-evaluation-output-check`](../ecosim-evaluation-output-check/SKILL.md)

@@ -111,6 +111,17 @@ items and warn about unresolved coverage; they do not establish validation.
 coverage. Corrections still require authorized PFT NetCDF edits through ParEditor;
 the evaluator never changes the description or parameter file.
 
+The JSON `review_summary` separates `class_model_validation` (encoding/readback)
+from `class_evidence_validation` (source-backed ecological support), and separates
+coverage-gap findings from `parameter_screening`. For example, fourteen valid
+codes with no ecological evidence are fourteen **unresolved** items, not fourteen
+invalid codes. A missing or duplicated class row is an input error; a decoded
+value contradicting applicable cited evidence is a conflict, not a coverage gap.
+Strict evidence requirements and the nonzero exit status are unchanged. Neither
+a passing parameter screen nor a sensitivity's unchanged control traits can
+convert unresolved class items to validated. Overall literature-review coverage
+still requires the separate audit; complete class evidence alone is insufficient.
+
 `THERMAL PROPERTIES` is a separate optional section for older-output compatibility.
 When present, all six resolved RG/CG/LG inactivation energies must be finite,
 positive scalars. They must not be swallowed into class information. Unknown

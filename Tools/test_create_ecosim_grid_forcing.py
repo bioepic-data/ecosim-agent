@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Tests for soil-profile gap filling in create_ecosim_grid_forcing."""
+"""Tests for terrain routing and soil-profile gap filling in create_ecosim_grid_forcing."""
 
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -28,6 +29,66 @@ def profile():
         "CEC": [92.0, 92.0, 92.0, FILL, 2.8, 0.8],
         "CORGC": [493.0, 493.0, 71.0, 13.7, 8.3, 2.9],
     }
+
+
+class TerrainTests(unittest.TestCase):
+    def test_compass_bearings(self):
+        for bearing, directions in [(0, 'N'), (45, 'NE'), (90, 'E'), (135, 'ES'),
+                                    (180, 'S'), (225, 'SW'), (270, 'W'), (315, 'NW'), (360, 'N')]:
+            with self.subTest(bearing=bearing):
+                gates = [int(d in directions) for d in 'NESW']
+                values = grid.downslope_boundaries(bearing, 2)
+                self.assertEqual(values['surface'], gates)
+                for value, gate in zip(values['subsurface'], gates):
+                    self.assertAlmostEqual(value, gate / len(directions))
+                    if not gate:
+                        self.assertEqual(value, 0)
+
+    def test_unequal_split_and_flat(self):
+        n, e, s, w = grid.downslope_boundaries(210, 2)['subsurface']
+        self.assertEqual((n, e), (0, 0))
+        self.assertAlmostEqual(s / w, 3**0.5)
+        self.assertAlmostEqual(s + w, 1)
+        for values in grid.downslope_boundaries(225, 0).values():
+            self.assertEqual(values, [0] * 4)
+
+    def test_invalid_terrain_or_overrides(self):
+        for inputs in [dict(ASPX=-1), dict(ASPX=361), dict(ASPX=float('nan')),
+                       dict(SL0=-1), dict(SL0=90), dict(SL0=float('inf')),
+                       dict(RCHGEUG=0), dict(RCHQNG=0, RCHQEG=2, RCHQSG=0, RCHQWG=0)]:
+            with self.subTest(inputs=inputs), self.assertRaises(ValueError):
+                grid.grid_terrain(inputs)
+
+    def test_explicit_boundary_sets_are_independent(self):
+        settings = dict(ASPX=180, RCHGNUG=0, RCHGEUG=0, RCHGSUG=0, RCHGWUG=0.3)
+        config = grid.grid_terrain(settings)
+        self.assertEqual(list(config['subsurface']['coefficients'].values()), [0, 0, 0, 0.3])
+        self.assertEqual(list(config['surface']['coefficients'].values()), [0, 0, 1, 0])
+
+    def test_written_grid_matches_terrain_and_report(self):
+        site = dict(site_name='US-Tst', ALATG=45, ALTIG=200, ATCAG=6, IETYPG=42, IXTYP1=34)
+        template = Path(grid.PROJECT_ROOT) / 'templates/Blodget_grid_20251115_modified.nc.template'
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'grid.nc'
+            for bearing, expected in [(None, [0, 1, 0, 0]), (180, [0, 0, 1, 0]),
+                                      (225, [0, 0, 0.5, 0.5]), (359.999999, [1, 0, 0, 0])]:
+                if bearing is not None:
+                    site.update(ASPX=bearing, SL0=2, _grid_parameter_assumptions={
+                        'ASPX': {'source': 'survey example', 'interpretation': 'test input'}})
+                report = grid.create_grid_netcdf(site, None, template, path)
+                with grid.nc.Dataset(path) as ds:
+                    terrain = report['lateral_boundaries']
+                    self.assertEqual(ds['ASPX'][0], terrain['ASPX'])
+                    self.assertEqual(ds['ASPX'].source, 'template_default_unverified'
+                                     if bearing is None else 'survey example')
+                    self.assertEqual(ds['RCHGDG'][0], 0)
+                    for direction, weight in zip('NESW', expected):
+                        name = f'RCHG{direction}UG'
+                        self.assertEqual(ds[name][0], weight)
+                        self.assertAlmostEqual(terrain['subsurface']['coefficients'][name], weight)
+                        self.assertEqual(ds[name].source, grid.TERRAIN_SOURCE)
+                        self.assertEqual(ds[f'RCHQ{direction}G'][0], int(weight > 0))
+                        self.assertEqual(ds[f'RCHG{direction}TG'][0], 0)
 
 
 class GapFillTests(unittest.TestCase):

@@ -102,11 +102,83 @@ def required_reads(path, file_id, optional=(), procedure=None):
     return names - set(optional)
 
 
+def required_pft_reads(model, eco):
+    """Match conditional ReadPlantTraitTable reads to the selected plant mode."""
+    conditional = {'IROOTJK', 'MFRUTL', 'CCPOLT', 'RTNSC', 'LFPRTC', 'CANHT'}
+    names = required_reads(Path(model) / 'f90src/IOutils/PlantInfoMod.F90',
+                           'pft_nfid', conditional, procedure='ReadPlantTraitTable')
+    # Both controls default to false in EcoSIMCtrlMod. These fields must not
+    # become mandatory for ordinary prognostic vegetation cases.
+    ats = eco.get('ats_cpl_mode', False)
+    # The standalone driver also turns prescribed mode on for radiation tests.
+    prescribed = eco.get('ldo_sp_mode', False) or eco.get('ldo_radiation_test', False)
+    if ats or prescribed:
+        names.update({'IROOTJK', 'MFRUTL', 'CCPOLT'})
+    if prescribed:
+        names.update({'RTNSC', 'LFPRTC'})
+    if ats:
+        names.add('CANHT')
+    return names
+
+
 def checked_numbers(var, selection=None):
     data = var[:] if selection is None else var[selection]
     if np.any(np.ma.getmaskarray(data)) or not np.all(np.isfinite(np.ma.getdata(data))):
         raise ValueError(f'{var.name}: masked/fill or non-finite numeric value')
     return np.asarray(data)
+
+
+def check_shared_plant_parameters(ds, model):
+    """Validate shared scalars/vectors, storage order and explicit model constraints."""
+    reader = source_text(Path(model) / 'f90src/Modelpars/PlantBGCPars.F90')
+    def numeric_values(var):
+        if np.dtype(var.dtype).kind not in 'if':
+            raise ValueError(f'{var.name}: expected signed numeric shared values')
+        for attr in ('_FillValue', 'missing_value'):
+            if attr in var.ncattrs():
+                data = np.asarray(var.getncattr(attr))
+                if data.size != 1 or data.dtype.kind not in 'if':
+                    raise ValueError(f'{var.name}: {attr} must be a numeric scalar')
+        return checked_numbers(var)
+
+    fields = re.findall(r"call\s+ReadSharedPlantParScalar\([^,]+,\s*['\"]([^'\"]+)['\"]\s*,\s*(\w+)", reader, re.I)
+    for name, target in fields:
+        if name not in ds.variables:
+            continue  # The Fortran reader restores the legacy default.
+        var = ds[name]
+        if var.dimensions or np.dtype(var.dtype).kind not in 'if':
+            raise ValueError(f'{name}: expected a shared numeric scalar without PFT dimensions')
+        value = float(numeric_values(var))
+        integer = re.search(r'^\s*integer(?:\s*,[^:]*)?\s*::\s*' + re.escape(target) + r'\b', reader, re.I | re.M)
+        if integer and (not value.is_integer() or not np.iinfo(np.int32).min <= value <= np.iinfo(np.int32).max):
+            raise ValueError(f'{name}: expected an integral value in the supported integer range')
+        if name in ('GrothStageNorm4VegetaPheno', 'GrothStageNorm4ReprodPheno') and value <= 0:
+            raise ValueError(f'{name}: phenology duration normalization must be positive')
+        if name == 'FSTK' and 1 - (1 - value) ** 2 == 0:
+            raise ValueError('FSTK: zero denominator for derived FRTX')
+    vectors = re.findall(r"call\s+ReadSharedPlantParVector\([^,]+,\s*['\"]([^'\"]+)['\"]\s*,\s*(\w+)\s*,\s*(-?\d+)", reader, re.I)
+    for name, target, first in vectors:
+        if name not in ds.variables:
+            continue
+        declaration = re.search(r'^\s*(real\(r8\)|integer)(?:\s*,[^:]*)?\s*::\s*' + re.escape(target) + r'\(([-\d:]+)\)', reader, re.I | re.M)
+        if not declaration:
+            raise ValueError(f'{name}: cannot establish the model vector extent')
+        bounds = [int(x) for x in declaration[2].split(':')]
+        lower, upper = bounds if len(bounds) == 2 else (1, bounds[0])
+        if lower != int(first):
+            raise ValueError(f'{name}: reader lower index differs from the model declaration')
+        var = ds[name]
+        if var.dimensions != ('shared_' + name,) or var.shape != (upper-lower+1,):
+            raise ValueError(f'{name}: expected length {upper-lower+1} on dedicated shared_{name} dimension')
+        values = numeric_values(var)
+        if 'fortran_lower_bound' in var.ncattrs():
+            attr = np.asarray(var.fortran_lower_bound)
+            if attr.size != 1 or attr.dtype.kind not in 'if' or not np.isfinite(attr).all() or float(attr.reshape(-1)[0]) != lower:
+                raise ValueError(f'{name}: inconsistent fortran_lower_bound metadata')
+        if declaration[1].lower() == 'integer':
+            limits = np.iinfo(np.int32)
+            if np.any(values != np.trunc(values)) or np.any(values < limits.min) or np.any(values > limits.max):
+                raise ValueError(f'{name}: expected integral values in the supported integer range')
 
 
 def strings(var):
@@ -146,6 +218,33 @@ def bounds(ds, grid_bounds=None):
         result.append(tuple(map(int, (a,b,c,d))))
     if grid_bounds is not None and result != grid_bounds:
         raise ValueError(f'Management topographic bounds {result} differ from grid {grid_bounds}')
+    return result
+
+
+def parse_model_planting(value):
+    """Validate the 3/4/5-field layouts read by PlantInfoMod.readplantinginfo.
+
+    Keep this runtime-reader contract separate from the Excel bridge's
+    three-field editing contract so extra fields cannot be silently dropped.
+    """
+    parts = value.split()
+    if not parts:
+        return {}
+    if len(parts) not in (3, 4, 5):
+        raise ValueError('Planting record requires 3, 4 or 5 fields')
+    result = dict(DDMMYYYY=parts[0].zfill(8),
+                  Planting_population=float(parts[1]), Planting_depth=float(parts[2]))
+    if len(parts) == 4:
+        result['Maximum_population'] = float(parts[3])
+    elif len(parts) == 5:
+        if parts[3] not in ('0', '1'):
+            raise ValueError('Planting GROUPX flag must be 0 or 1')
+        flag, group = int(parts[3]), float(parts[4])
+        result['Read_GROUPX'] = flag
+        if flag:
+            if not np.isfinite(group) or group < 0:
+                raise ValueError('Planting GROUPX must be finite and nonnegative')
+            result['GROUPX'] = group
     return result
 
 
@@ -337,13 +436,26 @@ def validate(namelist, *, run_cwd=None, text=None, site_id=None, model_root=None
             scheme = str(eco.get('soil_hydraulic_scheme', 'ecosim')).strip().lower()
             if scheme not in ('ecosim', 'van_genuchten', 'van_genuchten_mualem'):
                 raise ValueError(f'Unsupported soil_hydraulic_scheme: {scheme}')
-            optional = {'fAeroScalar', 'VG_ALPHA', 'VG_N', 'VG_THETA_R', 'VG_L'}
+            optional = {'fAeroScalar', 'VG_ALPHA', 'VG_N', 'VG_THETA_R', 'VG_L', 'soil_evap_dmeff'}
             schema = required_reads(model / 'f90src/IOutils/readimod.F90', 'grid_nfid', optional)
             if scheme != 'ecosim':
                 schema.update(('VG_ALPHA', 'VG_N', 'VG_THETA_R'))
                 if 'VG_L' in ds.variables:
                     schema.add('VG_L')
             require(ds, schema)
+            if 'soil_evap_dmeff' in ds.variables:
+                var = ds['soil_evap_dmeff']
+                if var.dimensions != ('ntopou',) or var.dtype.kind not in 'if':
+                    raise ValueError('soil_evap_dmeff: expected numeric values over (ntopou)')
+                if any(attr in var.ncattrs() for attr in ('scale_factor', 'add_offset')):
+                    raise ValueError('soil_evap_dmeff: packed scale/offset storage is unsupported')
+                for attr in ('_FillValue', 'missing_value'):
+                    if attr in var.ncattrs():
+                        value = np.asarray(var.getncattr(attr))
+                        if value.size != 1 or value.dtype.kind not in 'if':
+                            raise ValueError(f'soil_evap_dmeff: {attr} must be a numeric scalar')
+                if np.any(checked_numbers(var) < 0):
+                    raise ValueError('soil_evap_dmeff: values must be finite and nonnegative')
             layers = {int(v) for v in re.findall(r'(?im)^\s*JZ\s*=\s*(\d+)', source_text(model / 'f90src/Mesh/GridMod.F90'))}
             if len(layers) != 1 or 'nlevs' not in ds.dimensions or len(ds.dimensions['nlevs']) != next(iter(layers)):
                 raise ValueError(f'nlevs must match the standalone GridMod JZ setting {sorted(layers)}')
@@ -387,7 +499,8 @@ def validate(namelist, *, run_cwd=None, text=None, site_id=None, model_root=None
     def pft_check():
         nonlocal pft_names
         with nc.Dataset(selected['pft_file_in']) as ds:
-            schema = required_reads(model / 'f90src/IOutils/PlantInfoMod.F90', 'pft_nfid', ['IROOTJK', 'CANHT'], procedure='ReadPlantTraitTable')
+            check_shared_plant_parameters(ds, model)
+            schema = required_pft_reads(model, eco)
             require(ds, schema)
             for key, dim in [('pfts', 'npfts'), ('pfts_long', 'npft'), ('pfts_short', 'npft'),
                              ('koppen_clim_no', 'nkopenclms'), ('koppen_clim_short', 'nkopenclms'),
@@ -491,7 +604,7 @@ def validate(namelist, *, run_cwd=None, text=None, site_id=None, model_root=None
                 vals = checked_numbers(ds['nmgnts'], (slice(None), it, slice(0, int(active))))
                 if np.any(vals < 0) or np.any(vals > 24) or np.any(vals != vals.astype(int)):
                     raise ValueError('nmgnts exceeds event capacity or is not a nonnegative integer')
-        cfg = bridge.nc_to_config(selected['pft_mgmt_in'])
+        cfg = bridge.nc_to_config(selected['pft_mgmt_in'], planting_parser=parse_model_planting)
         validate_events(cfg)
         enum_text = source_text(model / 'f90src/Modelconfig/ElmIDMod.F90')
         def enum(prefix):

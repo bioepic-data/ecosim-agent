@@ -1,7 +1,5 @@
 # EcoSIM Grid Forcing Script
 
-> Note: This is supplemental documentation for a grid forcing workflow. It assumes a `create_ecosim_grid_forcing.py` entry point exists in your checkout; that script is not currently present in this branch.
-
 ## Overview
 
 `create_ecosim_grid_forcing.py` automatically generates EcoSIM grid forcing NetCDF files for AmeriFlux sites by combining two specialized skills:
@@ -37,12 +35,12 @@ The resulting NetCDF file follows the Blodget template structure and contains al
 
 ### Basic Usage
 ```bash
-python create_ecosim_grid_forcing.py <SITE_ID>
+python Tools/create_ecosim_grid_forcing.py <SITE_ID>
 ```
 
 ### Example
 ```bash
-python create_ecosim_grid_forcing.py US-Ha1
+python Tools/create_ecosim_grid_forcing.py US-Ha1
 ```
 
 ## Output
@@ -76,11 +74,41 @@ The script generates the following files in the `result/` directory:
 - **IDTBLG**: Water table flag (default: 1 = natural stationary)
 - **DHI, DVI**: Grid dimensions
 
+### Lateral drainage and runoff
+
+Set `ASPX` and `SL0` in `<SITE_ID>_ecosim_site.json` before generating a
+single-column grid. The grid and derivation report record the resulting
+boundary coefficients. Missing terrain values retain the unverified template
+defaults. A slope magnitude alone gives no evidence of the actual bearing.
+
+For positive slopes, the default subsurface coefficients are the positive
+components of `(cos A, sin A, -cos A, -sin A)` divided by their sum, where
+`A` is the compass bearing in radians. This keeps the combined coefficient at
+one when two faces are open. Actual discharge depends on the hydraulic state.
+Surface gates are one on each downslope edge because EcoSIM applies its own
+directional weights. A specified zero slope closes all default lateral edges.
+Review the lower outlet in that case. Bottom drainage, water-table depth and
+edge distances remain independent of this calculation.
+
+| Bearing | Subsurface coefficients (N, E, S, W) | Open surface edges |
+| --- | --- | --- |
+| 0° or 360° | 1, 0, 0, 0 | N |
+| 90° | 0, 1, 0, 0 | E |
+| 180° | 0, 0, 1, 0 | S |
+| 225° | 0, 0, 0.5, 0.5 | S and W |
+| 270° | 0, 0, 0, 1 | W |
+
+To override either family, supply all four corresponding JSON keys with
+values from zero to one. Subsurface uses `RCHGNUG`, `RCHGEUG`, `RCHGSUG`,
+`RCHGWUG`. Surface uses `RCHQNG`, `RCHQEG`, `RCHQSG`, `RCHQWG`.
+Preflight warns about inconsistent outlets without changing the input.
+See the [terrain evidence guidance](../.agents/skills/ecosim-data-readiness/references/terrain_evidence.md).
+
 ### Topographic Unit Variables (ntopou=1)
 - **IXTYP1**: Vegetation type (IGBP code)
 - **NJ**: Maximum rooting layer (default: 15)
-- **ASPX**: Aspect angle (default: 90°)
-- **SL0**: Slope (default: 10°)
+- **ASPX**: Downslope bearing clockwise from north (unverified default 90°)
+- **SL0**: Slope angle in degrees (unverified default 10°)
 - **PH0**: Surface litter pH (default: 5.0)
 - Surface litter pools (RSCf, RSNf, RSPf, etc.)
 
@@ -188,7 +216,7 @@ The Blodget template (`templates/Blodget_grid_20251115_modified.nc.template`) de
 
 ```bash
 for site in US-Ha1 US-Ha3 US-MMS; do
-  python create_ecosim_grid_forcing.py $site
+  python Tools/create_ecosim_grid_forcing.py $site
 done
 ```
 

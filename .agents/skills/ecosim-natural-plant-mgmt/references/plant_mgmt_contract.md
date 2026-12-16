@@ -256,7 +256,9 @@ Expand the tree `mgmt` list to all 12 monthly dates from `SKILL.md`. Keep non-tr
 
 ## Unit Conversions
 
-Density must be plants or shoots per square meter:
+Follow the [density evidence rules](../SKILL.md#density-evidence-rules) before
+selecting a population. These conversions change the area denominator only.
+Preserve the counted unit, using plants below as the example.
 
 ```text
 plants m-2 = plants ha-1 / 10000
@@ -272,4 +274,8 @@ m = mm / 1000
 m = inches * 0.0254
 ```
 
-Document whether a density is individual plants, stems, seedlings, shoots, ramets, or tillers. For grasses and sedges, tiller/shoot density may be the best available proxy for EcoSIM plant population; note the proxy explicitly.
+Record whether counts represent plants, stems, seedlings, shoots, ramets or
+tillers. For example, 600 tillers m⁻² with a measured 3 tillers per plant at
+the same stage gives 200 plants m⁻². These illustrative values are not
+defaults. Without a supported conversion, retain the original count unit
+and flag any use as a population proxy.

@@ -1,0 +1,5 @@
+# Optional, local Rosetta3 preprocessing; not required by other agent workflows.
+# Python >=3.11. Model weights are included in the installed package.
+numpy
+netCDF4
+rosetta-soil==0.3.2

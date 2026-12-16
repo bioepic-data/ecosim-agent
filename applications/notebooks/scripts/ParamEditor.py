@@ -77,7 +77,8 @@ class ParEditor:
                 if result_string.strip()==pft:      
                     #start extracting variables
                     for var_name in nc_file.variables:
-                        if 'pfts' not in var_name and 'koppen' not in var_name:
+                        if ('pfts' not in var_name and 'koppen' not in var_name
+                                and nc_file.variables[var_name].dimensions[:1] == ('npfts',)):
                             variable1=nc_file.variables[var_name]
                             long_name = variable1.getncattr('long_name') if 'long_name' in variable1.ncattrs() else 'No long_name attribute'
                             new_dict[var_name]=[long_name,str(variable1[pft_loc].data)]
@@ -107,7 +108,8 @@ class ParEditor:
                 if result_string.strip()==pft:      
                     #start extracting variables
                     for var_name in nc_file.variables:
-                        if 'pfts' not in var_name and 'koppen' not in var_name:
+                        if ('pfts' not in var_name and 'koppen' not in var_name
+                                and nc_file.variables[var_name].dimensions[:1] == ('npfts',)):
                             new_keys.append(var_name)
                     pft_loc_cp=pft_loc        
                 pft_loc=pft_loc+1
@@ -166,6 +168,9 @@ class ParEditor:
     
         new_dict={}
         with Dataset(self.pftparfile, 'r+') as nc_file:
+            for name in pars:
+                if nc_file.variables[name].dimensions[:1] != ('npfts',):
+                    raise ValueError(f'{name} is not PFT-indexed; use SharedPlantParamModify for shared scalars')
             variable = nc_file.variables['pfts']        
             pft_loc=0
             #initialize list for recording parameter values
@@ -204,6 +209,56 @@ class ParEditor:
         if new_dict:
             self.RecordPftPars(new_dict,self.pft_recordjsonl)
             
+
+    def SharedPlantParamModify(self,pars,iscale=False,verbose=False):
+        """Set/scale shared signed scalars or vectors without indexing a PFT.
+
+        Vectors use dedicated shared_<name> dimensions. Validate every value
+        and shape before writing, and record scalar values or ordered lists.
+        Scalar scale factors may multiply a whole vector.
+        """
+        changes = {}
+        with Dataset(self.pftparfile, 'r+') as nc_file:
+            for name, requested in pars.items():
+                var = nc_file.variables[name]
+                if (var.ndim > 1 or np.dtype(var.dtype).kind not in 'if'
+                        or (var.ndim == 1 and var.dimensions != ('shared_' + name,))):
+                    raise ValueError(f'{name} must be a shared numeric scalar or vector')
+                requested = np.ma.asarray(requested)
+                if np.any(np.ma.getmaskarray(requested)):
+                    raise ValueError(f'{name} cannot contain masked values')
+                value = np.asarray(requested, dtype=float)
+                if iscale:
+                    previous = np.ma.asarray(var[:])
+                    if np.any(np.ma.getmaskarray(previous)):
+                        raise ValueError(f'{name} cannot scale missing values')
+                    value = value * np.asarray(previous, dtype=float)
+                if value.shape != var.shape:
+                    raise ValueError(f'{name} must have shape {var.shape}, got {value.shape}')
+                if not np.all(np.isfinite(value)):
+                    raise ValueError(f'{name} must contain finite values')
+                if np.dtype(var.dtype).kind == 'i':
+                    bounds = np.iinfo(var.dtype)
+                    if (np.any(value != np.trunc(value)) or np.any(value < bounds.min)
+                            or np.any(value > bounds.max)):
+                        raise ValueError(f'{name} must contain integral values in the storage range')
+                elif np.any(np.abs(value) > float(np.finfo(var.dtype).max)):
+                    raise ValueError(f'{name} exceeds the floating-point storage range')
+                value = np.asarray(value, dtype=var.dtype)
+                default_fill = nc.default_fillvals.get(np.dtype(var.dtype).str[1:])
+                if default_fill is not None and np.any(value == default_fill):
+                    raise ValueError(f'{name} cannot equal the default fill value')
+                for attr in ('_FillValue', 'missing_value'):
+                    if attr in var.ncattrs() and np.isin(value, var.getncattr(attr)).any():
+                        raise ValueError(f'{name} cannot equal {attr}')
+                changes[name] = value.item() if value.ndim == 0 else value.tolist()
+            for name, value in changes.items():
+                if verbose:
+                    print(f'{name} (shared): {nc_file[name][:]} -> {value}')
+                nc_file[name][:] = value
+        if changes:
+            self.RecordPftPars({'scope': 'shared', 'parvarnames': list(changes),
+                                'parvals': list(changes.values())}, self.pft_recordjsonl)
 
     def MicrobeParamModify(self,pars,iscale=False,verbose=False):
         """

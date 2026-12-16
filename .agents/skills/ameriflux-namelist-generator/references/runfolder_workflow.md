@@ -46,13 +46,20 @@ stage status from `result/<SITE_ID>/PROGRESS.md` when finishing or when asked.
    versus model assumptions, and the inclusion/omission decision in management
    provenance and the HTML guide. Then use `ecosim-vegetation-code` to validate
    PFT codes from site vegetation and Koppen code.
-6. Use `ecosim-natural-plant-mgmt` to create editable PFT-management Excel, JSON, and NetCDF files.
+6. Apply the [density evidence rules](../../ecosim-natural-plant-mgmt/SKILL.md#density-evidence-rules)
+   to every active PFT, including imported management and changes to the
+   species mixture. Derive missing populations from published evidence.
+   Use `ecosim-natural-plant-mgmt` to prepare the management provenance,
+   editable Excel, JSON and NetCDF files.
 7. Use `ecosim-soil-mgmt` to create editable soil-management Excel, JSON, and NetCDF files when fertilizer, tillage, irrigation, or other soil management is active.
 8. Use `ameriflux-namelist-generator` (`scripts/create_site_run_folder.py`) to assemble `result/<SITE_ID>/input/` and `result/<SITE_ID>/run_dir/` and write the namelist.
-9. Immediately run the 2-year smoke run and plant-trait evaluation (`scripts/create_site_smoke_run.py`; see Smoke Run and Plant-Trait Evaluation) before any full simulation.
-10. Create or refresh the site HTML guide using the Site Explanation HTML step
-    below. If simulation is blocked, still create the guide and record the
-    blocker and checks actually performed.
+9. Immediately after assembly, create or refresh the [HTML case report](#site-explanation-html)
+   including the [plant density table](#document-plant-density). Deliver this
+   report even for setup alone or if checks are blocked. Mark pending checks.
+10. Run the 2-year smoke run and plant-trait evaluation
+    (`scripts/create_site_smoke_run.py`, see Smoke Run and Plant-Trait Evaluation)
+    before any full simulation. Update the report with results or reasons for
+    skipped or blocked checks.
 
 ## Expected Artifacts
 
@@ -319,6 +326,27 @@ label guidance in
 `../../ecosim-data-readiness/references/site_conflicts.md` under "HTML warning
 and conflict titles" when creating or refreshing the guide.
 
+### Document plant density
+
+Read the namelist's `pft_mgmt_in` from `run_dir/`. Decode the active
+`pft_type` and `pft_pltinfo` records selected by `pft_dflag` and `NZ`.
+For each PFT show the following in a visible HTML table, grouping identical
+records only when their topo units and year coverage remain clear.
+
+- PFT, represented taxa, establishment date, depth (m) and population per m²
+  read back from the file. Identify the biological unit counted.
+- Evidence type (site measurement, literature analogue, user prescription
+  or unresolved assumption), source link and precise locator, original
+  range and units, conversion, rationale and uncertainty.
+- For mixtures, explain the allocation and check the total where counts
+  are comparable. Distinguish initial population shares from cover and biomass.
+
+Link the management provenance. Cross-check the table against the selected
+NetCDF, JSON and workbook. Use a red warning heading for unsupported values,
+unresolved proxies or discrepancies. Explain missing entries when assembly
+is incomplete and mark plant density inapplicable for a verified bare site.
+Keep this setup report with the case, separate from model evaluation reports.
+
 ### Document the selected grid
 
 Read `grid_file_in` from the current namelist and inspect that NetCDF. Include
@@ -334,7 +362,10 @@ a dedicated grid section, even when no benchmark comparison was requested:
   selected grid variables, including nutrient/mineral pools and Gapon values.
 - Describe surface litter, water/ice codes, FC/WP pressures, albedo, slope/aspect,
   water-table flags/depths and directional runoff/subsurface boundaries. Interpret
-  special codes through the current reader; distinguish unknown/estimated values
+  special codes through the current reader. For single columns, compare the
+  open edges and coefficients with the configured downslope compass bearing.
+  Explain intentional departures and flag unresolved alignment warnings.
+  Distinguish unknown/estimated values
   from zero and from unused/fill values.
 - Label mapped/derived properties, geometry from a template, gap fills, model
   estimates and unverified defaults. Link the source profile, derivation report,
@@ -412,8 +443,35 @@ The script:
 4. evaluates the `<case>.plant_trait.desc.<start_year>` the run wrote with the
    `ecosim-plant-trait-sanity-check` checker in strict physiology mode, saving
    `smoke_run/<SITE_ID>_plant_trait_check.{json,md}`;
-5. writes `smoke_run/smoke_summary.json` and refreshes the progress tracker
+5. checks establishment separately from numerical success, saving
+   `smoke_run/plant_establishment.json` and the `establishment_check` member of
+   `smoke_summary.json`, and printing each warning;
+6. writes `smoke_run/smoke_summary.json` and refreshes the progress tracker
    (`smoke_test` and `plant_traits` steps).
+
+Check plants that were actually planted/initialized during the run, using
+management chronology together with live pools, emergence stages/axis height,
+PFT canopy GPP and explicit failed-emergence logs. Read every history split and
+retain warnings for a failed cohort even if another cohort/PFT succeeds. The
+automatic screen uses positive plant pools as evidence of a started plant and
+reports PFT slots; review management and cohort timing separately for rotations.
+When verified chronology/log evidence confirms a planting but every pool stays
+zero, pass `--planted-slot <1-based-history-slot>` to the standalone checker
+(repeat for several slots) and retain the planting evidence with its report.
+Positive population alone, a selected PFT slot, tiny LAI residues or finite
+output do not prove establishment. Do not call an unplanted future crop a failed
+plant. If planting was too late for assessment, dormancy is plausible or fields
+are missing, say establishment remains unverified within the sampled window.
+Surface observed failure or missing establishment as a warning before production;
+keep the numerical exit verdict separate. This warning does not itself change
+parameters, launch additional runs, or require another approval.
+
+An existing run can be checked without rerunning EcoSIM:
+
+```bash
+python Tools/plant_establishment.py /path/to/smoke_run --case <CASE> \
+  --log /path/to/smoke_run/smoke.log --output /chosen/evaluations/plant_establishment.json
+```
 
 The deterministic check is only the first layer. Then follow the
 `ecosim-plant-trait-sanity-check` skill for the site's species: gather web
@@ -558,7 +616,8 @@ Before declaring the folder workable:
 5. Confirm `forc_periods` uses climate forcing years that exist in the source ERA5 or climate NetCDF.
 6. Confirm `delta_time=3600.` for hourly AmeriFlux/EcoSIM forcing.
 7. Confirm `atm_ghg_in` spans the requested simulation period; historical GHGs through 2023 are not sufficient for future SSP runs.
-8. Confirm `pft_mgmt_in` has active PFTs and reasonable planting density/depth units.
+8. Verify active planting densities and depths against the [HTML table](#document-plant-density)
+   and management provenance. Check the derivations, units and citations.
 9. Confirm soil-management selectors and event tables are plausible for fertilizer, tillage, and irrigation schedules.
 10. Confirm output frequency and `hist_fincl1` are appropriate for expected output volume.
 11. Confirm the HTML site guide exists at the site root, its local links resolve,
@@ -577,7 +636,8 @@ When finished, report:
 
 - run folder path (`result/<SITE_ID>/`) and the tracker summary (`result/<SITE_ID>/PROGRESS.md`)
 - namelist path (`result/<SITE_ID>/run_dir/<SITE_ID>.namelist`)
-- HTML site-guide path (`<site-folder>/<SITE_ID>.html`)
+- direct link to the checked HTML case report (`<site-folder>/<SITE_ID>.html`)
+  and a summary of plant densities, evidence and unresolved assumptions
 - shared parameter files copied into `input/` and their source paths
 - smoke-run result (exit, steps, history scan, wall time) and plant-trait findings with the report path
 - input files referenced by the namelist

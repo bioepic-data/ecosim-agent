@@ -10,6 +10,7 @@ The resulting NetCDF file follows the Blodget_grid template structure.
 """
 
 import json
+import math
 import os
 import sys
 import shutil
@@ -307,6 +308,63 @@ def load_soil_data(lon, lat, template_path, site_id, result_dir="result"):
     print(f"Successfully extracted soil profile for {site_id}")
     return soil_data
 
+# Single-column boundary order follows readimod.F90. ASPX is a compass
+# heading before the reader converts it to a geometric angle.
+LATERAL_BOUNDARIES = {
+    'subsurface': tuple(f'RCHG{d}UG' for d in 'NESW'),
+    'surface': tuple(f'RCHQ{d}G' for d in 'NESW'),
+}
+TERRAIN_SOURCE = 'derived_from_ASPX_and_SL0'
+
+
+def validate_terrain(aspect, slope):
+    if not 0 <= aspect <= 360:
+        raise ValueError('ASPX must be finite compass degrees in [0, 360]')
+    if not 0 <= slope < 90:
+        raise ValueError('SL0 must be finite degrees in [0, 90)')
+
+
+def downslope_boundaries(aspect, slope):
+    """Default N/E/S/W coefficients for a single topographic unit."""
+    validate_terrain(aspect, slope)
+    angle = math.radians(aspect)
+    north, east = math.cos(angle), math.sin(angle)
+    # Remove trigonometric roundoff at cardinal bearings. A specified flat
+    # site has no preferred outlet despite the model's numerical slope floor.
+    components = [x if slope > 0 and x > 1e-12 else 0.0
+                  for x in (north, east, -north, -east)]
+    total = sum(components)
+    # Watsub scales each face independently. Surface runoff already includes
+    # FSLOPE_2DH, so apply the directional partition only once.
+    return {
+        'subsurface': [x / total if total else 0.0 for x in components],
+        'surface': [float(x > 0) for x in components],
+    }
+
+
+def grid_terrain(site):
+    """Resolve terrain and explicit boundary sets before opening the output."""
+    aspect, slope = float(site.get('ASPX', 90.0)), float(site.get('SL0', 10.0))
+    # Derive from the same precision the model will read, including bearings
+    # that round to a cardinal direction. Validate before and after rounding.
+    validate_terrain(aspect, slope)
+    aspect, slope = float(np.float32(aspect)), float(np.float32(slope))
+    defaults = downslope_boundaries(aspect, slope)
+    result = {'ASPX': aspect, 'SL0': slope}
+    for family, names in LATERAL_BOUNDARIES.items():
+        values = defaults[family]
+        source = TERRAIN_SOURCE
+        if any(name in site for name in names):
+            if not all(name in site for name in names):
+                raise ValueError(f'Explicit {family} boundaries require all of {names}')
+            values = [float(site[name]) for name in names]
+            if not all(0 <= value <= 1 for value in values):
+                raise ValueError(f'Invalid {family} boundary coefficient, expected [0, 1]')
+            source = 'explicit_site_boundary'
+        result[family] = {'source': source, 'coefficients': dict(zip(names, values))}
+    return result
+
+
 def create_grid_netcdf(site_data, soil_data, template_path, output_file):
     """Create NetCDF file following the template structure."""
 
@@ -328,6 +386,13 @@ def create_grid_netcdf(site_data, soil_data, template_path, output_file):
         "underived_or_fill_only_variables": [],
         "notes": [],
     }
+
+    terrain = grid_terrain(site_data)
+    report['lateral_boundaries'] = terrain
+    if 'ASPX' not in site_data:
+        report['notes'].append('ASPX uses the unverified 90 degree template bearing. Review lateral outlets.')
+    if terrain['SL0'] == 0:
+        report['notes'].append('Flat terrain has no default lateral outlets. Review water disposal and the lower boundary.')
 
     # Create NetCDF file
     ds = nc.Dataset(output_file, 'w', format='NETCDF4')
@@ -383,51 +448,16 @@ def create_grid_netcdf(site_data, soil_data, template_path, output_file):
     dtblgg.units = "none"
     dtblgg[:] = 0.0
 
-    # Boundary condition variables (defaults)
-    rchqng = ds.createVariable('RCHQNG', 'f4', ('ngrid',))
-    rchqng.long_name = "Boundary condition for North surface runoff"
-    rchqng.units = "none"
-    rchqng.flags = "varying between 0 and 1"
-    rchqng[:] = 0.0
-
-    rchqeg = ds.createVariable('RCHQEG', 'f4', ('ngrid',))
-    rchqeg.long_name = "Boundary condition for East surface runoff"
-    rchqeg.units = "none"
-    rchqeg.flags = "varying between 0 and 1"
-    rchqeg[:] = 1.0
-
-    rchqsg = ds.createVariable('RCHQSG', 'f4', ('ngrid',))
-    rchqsg.long_name = "Boundary condition for S surface runoff"
-    rchqsg.units = "none"
-    rchqsg.flags = "varying between 0 and 1"
-    rchqsg[:] = 0.0
-
-    rchqwg = ds.createVariable('RCHQWG', 'f4', ('ngrid',))
-    rchqwg.long_name = "Boundary condition for W surface runoff"
-    rchqwg.units = "none"
-    rchqwg.flags = "varying between 0 and 1"
-    rchqwg[:] = 0.0
-
-    # Subsurface flow boundary conditions
-    rchgnug = ds.createVariable('RCHGNUG', 'f4', ('ngrid',))
-    rchgnug.long_name = "Bound condition for N subsurf flow"
-    rchgnug.units = "none"
-    rchgnug[:] = 0.0
-
-    rchgeug = ds.createVariable('RCHGEUG', 'f4', ('ngrid',))
-    rchgeug.long_name = "Bound condition for E subsurf flow"
-    rchgeug.units = "none"
-    rchgeug[:] = 1.0
-
-    rchgsug = ds.createVariable('RCHGSUG', 'f4', ('ngrid',))
-    rchgsug.long_name = "Bound condition for S subsurf flow"
-    rchgsug.units = "none"
-    rchgsug[:] = 0.0
-
-    rchgwug = ds.createVariable('RCHGWUG', 'f4', ('ngrid',))
-    rchgwug.long_name = "Bound condition for W subsurf flow"
-    rchgwug.units = "none"
-    rchgwug[:] = 0.0
+    for family in LATERAL_BOUNDARIES:
+        config = terrain[family]
+        for direction, (name, value) in zip(('North', 'East', 'South', 'West'), config['coefficients'].items()):
+            var = ds.createVariable(name, 'f4', ('ngrid',))
+            process = 'surface runoff' if family == 'surface' else 'subsurface flow'
+            var.long_name = f'{direction} boundary coefficient for {process}'
+            var.units = 'none'
+            var.flags = 'varying between 0 and 1'
+            var.source = config['source']
+            var[:] = value
 
     # Water table edge distances
     rchgntg = ds.createVariable('RCHGNTG', 'f4', ('ngrid',))
@@ -494,20 +524,21 @@ def create_grid_netcdf(site_data, soil_data, template_path, output_file):
     nv2.units = "none"
     nv2[:] = [1]
 
-    # Topography (defaults - could be enhanced with DEM data)
-    aspx = ds.createVariable('ASPX', 'f4', ('ntopou',))
-    aspx.long_name = "Aspect angle in compass heading convention"
-    aspx.units = "degrees clockwise from north"
-    aspx[:] = [90.0]
-    aspx.source = 'template_default_unverified'
-    aspx.assumption = ('East-facing placeholder; not extracted from site terrain. '
-                       'Review site evidence or DEM and runoff boundaries before scientific use.')
-
-    sl0 = ds.createVariable('SL0', 'f4', ('ntopou',))
-    sl0.long_name = "Slope"
-    sl0.units = "degrees"
-    sl0[:] = [site_data.get('SL0', 10.0)]
-    sl0.source = 'site_metadata' if 'SL0' in site_data else 'template_default_unverified'
+    # Terrain and lateral boundaries use the same resolved compass bearing.
+    for name, label, units in [('ASPX', 'Downslope aspect', 'degrees clockwise from north'),
+                               ('SL0', 'Slope', 'degrees')]:
+        var = ds.createVariable(name, 'f4', ('ntopou',))
+        var.long_name = label
+        var.units = units
+        var[:] = terrain[name]
+        if name in site_data:
+            evidence = site_data.get('_grid_parameter_assumptions', {}).get(name, {})
+            var.source = evidence.get('source') or 'site_metadata'
+            if evidence.get('interpretation'):
+                var.assumption = evidence['interpretation']
+        else:
+            var.source = 'template_default_unverified'
+            var.assumption = 'Template terrain value. Review site evidence and lateral boundaries.'
 
     # Snow and surface properties (defaults)
     dpthsx = ds.createVariable('DPTHSX', 'f4', ('ntopou',))

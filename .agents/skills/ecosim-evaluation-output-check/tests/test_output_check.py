@@ -110,6 +110,17 @@ delta_time=3600.
         with self.assertRaisesRegex(ValueError,'absent from history registry'):self.prepare()
         self.assertFalse(self.scratch.exists())
 
+    def test_long_scratch_paths_do_not_expand_input_paths_in_namelist(self):
+        self.scratch = self.root / ('experiment_' + 'x'*150) / 'output_check'
+        plan = self.prepare()
+        groups = mod.parse_namelist(Path(plan['namelist']).read_text())
+        for entry in plan['input_files']:
+            selected = Path(groups['ecosim'][entry['key']])
+            self.assertFalse(selected.is_absolute())
+            resolved = (Path(plan['namelist']).parent / selected).resolve()
+            self.assertEqual(resolved, Path(entry['destination']))
+            self.assertEqual(resolved.read_bytes(), self.input.read_bytes())
+
     def test_required_inactive_field_is_enabled_through_namelist(self):
         registry=self.ecosim/'f90src/IOutils/HistData/HistRegisterTest.F90'
         registry.write_text(registry.read_text()+"call hist_addfld1d(fname='LEAF_C_pft',default='inactive')\n")

@@ -115,7 +115,8 @@ Verified 2026-10-28 at EcoSIM commit `5dc6fe57` (`PlantBranchMod.F90`, `GrosubsM
 
 ## Thermal Adaptation Zone (`ZTYPI`)
 
-- `ZTYPI` sets `TempOffset = 2.667*(2.5 - ZTYPI)` degrees C, added to canopy and soil temperature in the Arrhenius functions for carboxylation, oxygenation and electron transport (`StomatesMod.F90`), growth and respiration (`GrosubsMod.F90`), and node/leaf rates. It also sets the leaf-out threshold `5 - TempOffset` C (`InitPlantMod.F90`), the seed heat-stress limit, and branch leaf-out/off hour requirements. Zone 2 (cool temperate) is +1.33 C; zone 3 (warm temperate) is -1.33 C. Changing it shifts all temperature responses together; it does not add or remove a vernalization requirement.
+- `ZTYPI` sets `TempOffset = 2.667*(2.5 - ZTYPI)` degrees C, added to canopy and soil temperature in the Arrhenius functions for carboxylation, oxygenation and electron transport (`StomatesMod.F90`), growth and respiration (`GrosubsMod.F90`), and node/leaf rates. It also sets the leaf-out threshold `5 - TempOffset` C (`InitPlantMod.F90`), the seed heat-stress limit, and branch leaf-out/off hour requirements for evergreen perennials. Zone 2 (cool temperate) is +1.33 C; zone 3 (warm temperate) is -1.33 C. These responses shift together; the seedling-axis thermal-time demand is an exception, and changing the zone does not add or remove a vernalization requirement.
+- `SeedlingAxisGrowth` uses unshifted seed-zone temperature and explicit `HYP_TB` and `HYP_RTT`; it does not apply `TempOffset` or derive a base temperature from `ZTYPI`. The zone can still change realized axis growth indirectly through reserve mobilization and maintenance. Read [seedling thermal-time traits](seedling_thermal_time.md) for the equation, reader defaults, maize evidence and provisional zone guidance, and paired base/rate calibration.
 
 ## Floral Initiation In Evergreen Perennial Grasses
 

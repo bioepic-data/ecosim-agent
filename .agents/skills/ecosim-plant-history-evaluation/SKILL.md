@@ -112,6 +112,9 @@ requested quantities, cover enough coupled variables to assess interpretation.
 - **Photosynthetic traits:** realized SLA, Vcmax25, Vomax25, Jmax25, Rubisco
   activation, leaf N/P and protein allocation. Compare the relevant growing or
   mature-leaf period, not all-year means dominated by zeros or senescing tails.
+  For chlorophyll/protein conversions or C4 capacity comparisons, follow
+  [photosynthetic diagnostic consistency](references/history_diagnostics.md#photosynthetic-diagnostic-consistency)
+  to check process-versus-history coefficients and compartment definitions.
 - **Water supply:** canopy potential, water-stress counters, root uptake and
   biomass by layer, rooted-zone moisture, oxygen stress and comparable radial,
   axial and soil resistance diagnostics. Wet column-average soil alone does
