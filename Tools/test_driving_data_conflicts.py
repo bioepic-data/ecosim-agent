@@ -85,6 +85,34 @@ class ConflictTests(unittest.TestCase):
                 self.assertIn('aspect_range', {f['code'] for f in report['findings']})
                 self.assertEqual(report['status'], 'failed')
 
+    def test_legacy_and_edited_outlets_warn_without_rewriting(self):
+        with nc.Dataset(self.grid, 'a') as ds:
+            ds.createVariable('ASPX', 'f4', ('ntopou',))[:] = 180
+            for d in 'NESW':
+                for key in (f'RCHG{d}UG', f'RCHQ{d}G'):
+                    ds.createVariable(key, 'f4', ('ntopou',))[:] = int(d == 'E')
+        codes = self.codes()
+        self.assertIn('subsurface_boundary_alignment', codes)
+        self.assertIn('surface_boundary_alignment', codes)
+        self.edit('ASPX', 0, 90)
+        self.assertNotIn('subsurface_boundary_alignment', self.codes())
+        self.edit('SL0', 0, 0)
+        self.assertIn('flat_terrain', self.codes())
+        with nc.Dataset(self.grid) as ds:
+            self.assertEqual(ds['RCHGEUG'][0], 1)
+
+    def test_stale_generated_split_within_same_quadrant(self):
+        from Tools.create_ecosim_grid_forcing import TERRAIN_SOURCE
+        with nc.Dataset(self.grid, 'a') as ds:
+            ds.createVariable('ASPX', 'f4', ('ntopou',))[:] = 225
+            for d in 'NESW':
+                var = ds.createVariable(f'RCHG{d}UG', 'f4', ('ntopou',))
+                var[:] = 0.5 if d in 'SW' else 0
+                var.source = TERRAIN_SOURCE
+        self.assertNotIn('subsurface_boundary_alignment', self.codes())
+        self.edit('ASPX', 0, 210)
+        self.assertIn('subsurface_boundary_alignment', self.codes())
+
     def test_nl1_layer_is_checked(self):
         self.edit('BKDSI', (0, 2), -999.9)
         self.assertTrue(any('BKDSI' in p for p in validate_grid_layers(self.grid)))

@@ -362,7 +362,10 @@ a dedicated grid section, even when no benchmark comparison was requested:
   selected grid variables, including nutrient/mineral pools and Gapon values.
 - Describe surface litter, water/ice codes, FC/WP pressures, albedo, slope/aspect,
   water-table flags/depths and directional runoff/subsurface boundaries. Interpret
-  special codes through the current reader; distinguish unknown/estimated values
+  special codes through the current reader. For single columns, compare the
+  open edges and coefficients with the configured downslope compass bearing.
+  Explain intentional departures and flag unresolved alignment warnings.
+  Distinguish unknown/estimated values
   from zero and from unused/fill values.
 - Label mapped/derived properties, geometry from a template, gap fills, model
   estimates and unverified defaults. Link the source profile, derivation report,
